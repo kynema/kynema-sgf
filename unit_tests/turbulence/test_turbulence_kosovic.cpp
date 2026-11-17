@@ -1,9 +1,12 @@
+#include <array>
 #include <numbers>
 #include "gtest/gtest.h"
 #include "ks_test_utils/MeshTest.H"
 #include "ks_test_utils/test_utils.H"
 #include "src/turbulence/TurbulenceModel.H"
 #include "src/fvm/stencils.H"
+#include "src/fvm/nonLinearSum.H"
+#include "src/utilities/math_ops.H"
 #include "src/utilities/tagging/CartBoxRefinement.H"
 
 using namespace amrex::literals;
@@ -288,6 +291,110 @@ protected:
         }
     }
 };
+
+/* Periodic mesh split into several boxes, for the Nij formula check
+ */
+class KosovicNijFormulaTest : public MeshTest
+{
+protected:
+    void populate_parameters() override
+    {
+        MeshTest::populate_parameters();
+        {
+            amrex::ParmParse pp("amr");
+            amrex::Vector<int> ncell{{8, 8, 8}};
+            pp.addarr("n_cell", ncell);
+            pp.add("max_grid_size", 4);
+            pp.add("blocking_factor", 4);
+        }
+        {
+            amrex::ParmParse pp("geometry");
+            amrex::Vector<amrex::Real> problo{{0.0_rt, 0.0_rt, 0.0_rt}};
+            amrex::Vector<amrex::Real> probhi{{1.0_rt, 1.0_rt, 1.0_rt}};
+            amrex::Vector<int> periodic{{1, 1, 1}};
+            pp.addarr("prob_lo", problo);
+            pp.addarr("prob_hi", probhi);
+            pp.addarr("is_periodic", periodic);
+        }
+    }
+};
+
+/* Nij against 4 (S S + S R - R S) for a field with nine distinct gradients
+ *
+ *  Kosovic (1997) with C1 = C2: the code stores 4 (S_ik S_kj + S_ik R_kj -
+ *  R_ik S_kj), with S and R the symmetric and antisymmetric parts of
+ *  G_ij = du_i/dx_j, and scales it by C1/4. The reference is built from S
+ *  and R here, not from the expanded sums in the code. The tensor is
+ *  symmetric. Ghosts hold the linear field itself, so the central differences
+ *  are exact in every valid cell.
+ */
+TEST_F(KosovicNijFormulaTest, nij_matches_strain_rotation_form)
+{
+    initialize_mesh();
+    auto& repo = sim().repo();
+    auto& vel = repo.declare_field("vel", AMREX_SPACEDIM, 1);
+    auto& nij = repo.declare_field("nij", AMREX_SPACEDIM * AMREX_SPACEDIM, 0);
+
+    // G_ij = du_i/dx_j, no symmetry and no zero entries
+    const amrex::GpuArray<amrex::Real, 9> grad{0.3_rt,  -1.1_rt, 0.7_rt,
+                                               0.9_rt,  0.2_rt,  -0.6_rt,
+                                               -0.4_rt, 1.3_rt,  -0.5_rt};
+    for (int lev = 0; lev < repo.num_active_levels(); ++lev) {
+        const auto& geom = mesh().Geom(lev);
+        const auto& dx = geom.CellSizeArray();
+        const auto& problo = geom.ProbLoArray();
+        const auto& vel_arrs = vel(lev).arrays();
+        amrex::ParallelFor(
+            vel(lev), vel.num_grow(),
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                const amrex::GpuArray<amrex::Real, 3> x{
+                    problo[0] + ((i + 0.5_rt) * dx[0]),
+                    problo[1] + ((j + 0.5_rt) * dx[1]),
+                    problo[2] + ((k + 0.5_rt) * dx[2])};
+                for (int n = 0; n < 3; ++n) {
+                    vel_arrs[nbx](i, j, k, n) = (grad[3 * n] * x[0]) +
+                                                (grad[(3 * n) + 1] * x[1]) +
+                                                (grad[(3 * n) + 2] * x[2]);
+                }
+            });
+    }
+    amrex::Gpu::streamSynchronize();
+
+    kynema_sgf::fvm::nonlinearsum(nij, vel);
+
+    // Reference on the host
+    std::array<std::array<amrex::Real, 3>, 3> S{};
+    std::array<std::array<amrex::Real, 3>, 3> R{};
+    for (int a = 0; a < 3; ++a) {
+        for (int b = 0; b < 3; ++b) {
+            S[a][b] = 0.5_rt * (grad[(3 * a) + b] + grad[(3 * b) + a]);
+            R[a][b] = 0.5_rt * (grad[(3 * a) + b] - grad[(3 * b) + a]);
+        }
+    }
+    const amrex::Real tol = 1.0e-12_rt;
+    for (int a = 0; a < 3; ++a) {
+        for (int b = 0; b < 3; ++b) {
+            amrex::Real expected = 0.0_rt;
+            for (int c = 0; c < 3; ++c) {
+                expected +=
+                    4.0_rt * ((S[a][c] * S[c][b]) + (S[a][c] * R[c][b]) -
+                              (R[a][c] * S[c][b]));
+            }
+            const int n = (3 * a) + b;
+            SCOPED_TRACE("N" + std::to_string(a + 1) + std::to_string(b + 1));
+            EXPECT_NEAR(utils::field_min(nij, n), expected, tol);
+            EXPECT_NEAR(utils::field_max(nij, n), expected, tol);
+        }
+    }
+    // Symmetry: N_ij = N_ji
+    for (int a = 0; a < 3; ++a) {
+        for (int b = a + 1; b < 3; ++b) {
+            EXPECT_NEAR(
+                utils::field_max(nij, (3 * a) + b),
+                utils::field_max(nij, (3 * b) + a), tol);
+        }
+    }
+}
 
 TEST_F(KosovicNijTest, uniform_nij_divergence_across_boxes)
 {
