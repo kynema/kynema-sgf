@@ -19,6 +19,7 @@ target_sources(${kynema_sgf_unit_test_exe_name} PRIVATE
   test_time_averaging.cpp
   test_subvolume.cpp
   test_rans_convergence.cpp
+  test_rans_1d_profile.cpp
   )
 
 if (KYNEMA_SGF_ENABLE_NETCDF)
