@@ -6,13 +6,14 @@
 #include "src/immersed_boundary/IBOps.H"
 #include "src/core/MultiParser.H"
 #include "src/fvm/gradient.H"
+#include "src/utilities/io_utils.H"
 
 #include "AMReX_MultiFabUtil.H"
 
 namespace kynema_sgf::ib {
 namespace bluff_body {
 
-/** Parse common data for modeling non-blade bluff bodies via an immersed
+/* Parse common data for modeling non-blade bluff bodies via an immersed
  * boundary
  */
 void read_inputs(
@@ -20,16 +21,13 @@ void read_inputs(
     IBInfo& /*unused*/,
     const ::kynema_sgf::utils::MultiParser& /*pp*/);
 
-/** Initialize core data structures when modeling the IB geometry
- */
+/* Initialize core data structures when modeling the IB geometry */
 void init_data_structures(CFDSim&);
 
-/** Set the velocity inside the IB based on a manufactured solution
- */
+/* Set the velocity inside the IB based on a manufactured solution */
 void apply_mms_vel(CFDSim& /*sim*/);
 
-/** Set the velocity inside the IB based on a dirichlet BC
- */
+/* Set the velocity inside the IB based on a dirichlet BC */
 void apply_dirichlet_vel(
     CFDSim& /*sim*/, const amrex::Vector<amrex::Real>& vel_bc);
 
@@ -111,7 +109,8 @@ public:
 
     void read_io_options(const ::kynema_sgf::utils::MultiParser& pp)
     {
-        pp.query("output_frequency", m_out_freq);
+        ioutils::query_with_legacy_name(
+            pp, "output_interval", "output_frequency", m_out_freq);
     }
 
     void prepare_outputs(const std::string& out_dir)

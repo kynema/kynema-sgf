@@ -12,6 +12,7 @@
 #include "src/incflo.H"
 #include "src/wind_energy/ABLMesoscaleForcing.H"
 #include "src/wind_energy/ABLMesoscaleInput.H"
+#include "src/utilities/io_utils.H"
 
 #include "AMReX_ParmParse.H"
 #include "AMReX_MultiFab.H"
@@ -54,24 +55,23 @@ ABL::ABL(CFDSim& sim)
 
     amrex::ParmParse pp("ABL");
 
-    if (pp.contains("mesoscale_forcing")) {
+    if (pp.contains("mesoscale_forcing") || pp.contains("WRFforcing")) {
 #ifndef KYNEMA_SGF_USE_NETCDF
-        amrex::Abort("Mesoscale forcing capability requires NetCDF");
+        if (pp.contains("mesoscale_forcing")) {
+            amrex::Abort("Mesoscale forcing capability requires NetCDF");
+        } else {
+            amrex::Abort("WRF forcing capability requires NetCDF");
+        }
 #else
         std::string ncfile;
-        pp.get("mesoscale_forcing", ncfile);
-        m_meso_file = std::make_unique<ABLMesoscaleInput>(ncfile);
-#endif
-
-    } else if (pp.contains("WRFforcing")) {
-#ifndef KYNEMA_SGF_USE_NETCDF
-        amrex::Abort("WRF forcing capability requires NetCDF");
-#else
-        amrex::Print() << "Note: ABL.WRFforcing is deprecated -- "
-                       << "use ABL.mesoscale_forcing instead" << std::endl;
-        std::string ncfile;
-        pp.get("WRFforcing", ncfile);
-        m_meso_file = std::make_unique<ABLMesoscaleInput>(ncfile, "wrf_");
+        ioutils::query_with_legacy_name(
+            pp, "mesoscale_forcing", "WRFforcing", ncfile);
+        const std::string legacy_prefix =
+            (!pp.contains("mesoscale_forcing") && pp.contains("WRFforcing"))
+                ? "wrf_"
+                : "";
+        m_meso_file =
+            std::make_unique<ABLMesoscaleInput>(ncfile, legacy_prefix);
 #endif
     }
 
@@ -130,10 +130,10 @@ ABL::ABL(CFDSim& sim)
 
 ABL::~ABL() = default;
 
-/** Initialize the velocity and temperature fields at the beginning of the
+/* Initialize the velocity and temperature fields at the beginning of the
  *  simulation.
  *
- *  \sa kynema_sgf::ABLFieldInit
+ *  See kynema_sgf::ABLFieldInit
  */
 void ABL::initialize_fields(int level, const amrex::Geometry& geom)
 {
@@ -201,7 +201,7 @@ void ABL::post_init_actions()
 
 void ABL::post_regrid_actions() { m_abl_anelastic->post_regrid_actions(); }
 
-/** Perform tasks at the beginning of a new timestep
+/* Perform tasks at the beginning of a new timestep
  *
  *  For ABL simulations this method invokes the FieldPlaneAveraging class to
  *  compute spatial averages at all z-levels on the coarsest mesh (level 0).
@@ -283,7 +283,7 @@ void ABL::pre_advance_work()
     }
 }
 
-/** Perform tasks at the end of a new timestep
+/* Perform tasks at the end of a new timestep
  *
  *  For ABL simulations, this method writes all plane-averaged profiles and
  *  integrated statistics to output

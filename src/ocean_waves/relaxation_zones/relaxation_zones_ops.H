@@ -7,29 +7,27 @@
 #include "src/ocean_waves/utils/wave_utils_K.H"
 #include "src/core/MultiParser.H"
 #include "src/fvm/gradient.H"
+#include "src/utilities/io_utils.H"
 
 #include "AMReX_MultiFabUtil.H"
 
 namespace kynema_sgf::ocean_waves {
 namespace relaxation_zones {
 
-/** Parse common data for modeling relaxation zones
- */
+/* Parse common data for modeling relaxation zones */
 void read_inputs(
     RelaxZonesBaseData& /*wdata*/,
     OceanWavesInfo& /*unused*/,
     const ::kynema_sgf::utils::MultiParser& /*pp*/);
 
-/** Initialize core data structures when modeling the IB geometry
- */
+/* Initialize relaxation-zone data structures. */
 void init_data_structures(CFDSim&);
 
-/** Harmonize the target wave solution with numerical beach */
+/* Harmonize the target wave solution with numerical beach */
 void modify_target_fields_for_beach(
     CFDSim& sim, const RelaxZonesBaseData& wdata);
 
-/** Set the free_surface height inside the relaxation zones
- */
+/* Relax the flow fields toward the target wave solution. */
 void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata);
 
 void update_target_vof(CFDSim& sim);
@@ -126,7 +124,8 @@ public:
 
     void read_io_options(const ::kynema_sgf::utils::MultiParser& pp)
     {
-        pp.query("output_frequency", m_out_freq);
+        ioutils::query_with_legacy_name(
+            pp, "output_interval", "output_frequency", m_out_freq);
     }
 
     void prepare_outputs(const std::string& out_dir)

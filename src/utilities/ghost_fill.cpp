@@ -1,9 +1,145 @@
 #include "src/utilities/index_operations.H"
 #include "AMReX_PhysBCFunct.H"
+#include "AMReX_Interpolater.H"
 
 namespace kynema_sgf::utils {
 
 using namespace amrex::literals;
+
+amrex::FArrayBox interpolate_boundary_plane(
+    const amrex::FArrayBox& coarse,
+    const amrex::FArrayBox& fine,
+    const amrex::Orientation ori,
+    amrex::IntVect ratio,
+    const amrex::Geometry& coarse_geom,
+    const amrex::Geometry& fine_geom,
+    const int nghost)
+{
+    const int dir = ori.coordDir();
+    AMREX_ALWAYS_ASSERT(coarse.nComp() == fine.nComp());
+    AMREX_ALWAYS_ASSERT(coarse.box().length(dir) == 1);
+    AMREX_ALWAYS_ASSERT(fine.box().length(dir) == 1);
+    auto region = fine.box();
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        if (d != dir) {
+            region.grow(d, nghost);
+            if (!fine_geom.isPeriodic(d)) {
+                region.setSmall(
+                    d, amrex::max(
+                           region.smallEnd(d), fine_geom.Domain().smallEnd(d)));
+                region.setBig(
+                    d,
+                    amrex::min(region.bigEnd(d), fine_geom.Domain().bigEnd(d)));
+            }
+        }
+    }
+    amrex::FArrayBox completed(region, fine.nComp());
+    if (region == fine.box()) {
+        completed.copy<amrex::RunOn::Device>(fine);
+        return completed;
+    }
+
+    // Interpolate only transversely: the plane normal is a single cell at
+    // index zero on both levels, including for high-side boundary planes.
+    ratio[dir] = 1;
+    auto flat_region = region;
+    flat_region.setRange(dir, 0, 1);
+    const auto stencil = amrex::cell_cons_interp.CoarseBox(flat_region, ratio);
+    auto domain = coarse_geom.Domain();
+    domain.setRange(dir, 0, 1);
+    auto required = stencil & domain;
+    required.setRange(dir, coarse.box().smallEnd(dir), 1);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        coarse.box().contains(required),
+        "BoundaryPlane: coarse plane does not cover the fine interpolation "
+        "stencil");
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        if (d != dir && coarse_geom.isPeriodic(d) &&
+            (stencil.smallEnd(d) < domain.smallEnd(d) ||
+             stencil.bigEnd(d) > domain.bigEnd(d))) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                coarse.box().smallEnd(d) <= domain.smallEnd(d) &&
+                    coarse.box().bigEnd(d) >= domain.bigEnd(d),
+                "BoundaryPlane: coarse plane does not cover a periodic "
+                "interpolation stencil");
+        }
+    }
+    amrex::FArrayBox source(stencil, coarse.nComp());
+    const auto src = source.array();
+    const auto data = coarse.const_array();
+    const auto lo = domain.smallEnd();
+    const auto hi = domain.bigEnd();
+    const auto periodic = coarse_geom.isPeriodicArray();
+    const int normal = coarse.box().smallEnd(dir);
+    amrex::ParallelFor(
+        stencil, coarse.nComp(),
+        [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
+            amrex::IntVect sample(i, j, k);
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                if (d == dir) {
+                    sample[d] = normal;
+                } else if (periodic[d] == 1) {
+                    const int length = hi[d] - lo[d] + 1;
+                    sample[d] =
+                        lo[d] +
+                        ((((sample[d] - lo[d]) % length) + length) % length);
+                } else {
+                    sample[d] = amrex::min(hi[d], amrex::max(lo[d], sample[d]));
+                }
+            }
+            src(i, j, k, n) = data(sample, n);
+        });
+    auto flat_coarse_geom = coarse_geom;
+    flat_coarse_geom.Domain(domain);
+    auto flat_fine_geom = fine_geom;
+    auto fine_domain = fine_geom.Domain();
+    fine_domain.setRange(dir, 0, 1);
+    flat_fine_geom.Domain(fine_domain);
+    amrex::Vector<amrex::BCRec> bcrec(fine.nComp());
+    for (auto& bc : bcrec) {
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            const int type = periodic[d] == 1 || d == dir
+                                 ? amrex::BCType::int_dir
+                                 : amrex::BCType::foextrap;
+            bc.setLo(d, type);
+            bc.setHi(d, type);
+        }
+    }
+    amrex::FArrayBox interpolated(flat_region, fine.nComp());
+    amrex::cell_cons_interp.interp(
+        source, 0, interpolated, 0, fine.nComp(), flat_region, ratio,
+        flat_coarse_geom, flat_fine_geom, bcrec, 0, 0, amrex::RunOn::Device);
+    const auto out = completed.array();
+    const auto values = interpolated.const_array();
+    amrex::ParallelFor(
+        region, fine.nComp(), [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
+            amrex::IntVect sample(i, j, k);
+            sample[dir] = 0;
+            out(i, j, k, n) = values(sample, n);
+        });
+    const auto recorded = fine.const_array();
+    const auto recorded_box = fine.box();
+    const auto fine_lo = fine_domain.smallEnd();
+    const auto fine_hi = fine_domain.bigEnd();
+    amrex::ParallelFor(
+        region, fine.nComp(), [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
+            amrex::IntVect sample(i, j, k);
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                if (d != dir && periodic[d] == 1) {
+                    const int length = fine_hi[d] - fine_lo[d] + 1;
+                    sample[d] =
+                        fine_lo[d] +
+                        ((((sample[d] - fine_lo[d]) % length) + length) %
+                         length);
+                }
+            }
+            if (recorded_box.contains(sample)) {
+                out(i, j, k, n) = recorded(sample, n);
+            }
+        });
+    amrex::Gpu::streamSynchronize();
+    return completed;
+}
 
 void fill_transverse_ghosts(
     amrex::MultiFab& mfab,
@@ -37,6 +173,10 @@ void fill_transverse_ghosts(
     amrex::BoxList donor_boxes;
     amrex::Vector<int> owners;
     amrex::Vector<int> source_indices;
+    // Per slab: physical extensions over the coarse/fine ghost band of the
+    // other transverse direction(s). These only complete the slab's own grid.
+    amrex::Vector<amrex::Vector<amrex::Box>> own_extensions;
+    amrex::Vector<int> slab_of_grid(mfab.boxArray().size(), -1);
     amrex::BoxList destination_boxes;
     amrex::Vector<int> destination_owners;
     amrex::Vector<int> destination_indices;
@@ -60,9 +200,43 @@ void fill_transverse_ghosts(
         box.enclosedCells();
         box.setRange(dir, face.smallEnd(dir), face.length(dir));
         if (box.ok()) {
+            slab_of_grid[idx] = static_cast<int>(owners.size());
             boxes.push_back(box);
             owners.push_back(mfab.DistributionMap()[idx]);
             source_indices.push_back(idx);
+            // A ghost cell outside the domain in one transverse direction and
+            // in the coarse/fine band of another has no same-level donor. The
+            // slab extends its own in-domain values (face data or this grid's
+            // coarse/fine fallback) there with the physical BC rule, so use
+            // that for this grid only; fallback values are never shared
+            // between grids, and real donors below still take precedence.
+            own_extensions.emplace_back();
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                if (d == dir || geom.isPeriodic(d)) {
+                    continue;
+                }
+                auto span = box;
+                for (int e = 0; e < AMREX_SPACEDIM; ++e) {
+                    if (e == dir || e == d || geom.isPeriodic(e)) {
+                        continue;
+                    }
+                    span.growLo(e, ng[e]);
+                    span.growHi(e, transverse_ng[e]);
+                }
+                if (span == box) {
+                    continue;
+                }
+                if (box.smallEnd(d) == domain.smallEnd(d)) {
+                    auto ext = span;
+                    ext.setRange(d, domain.smallEnd(d) - ng[d], ng[d]);
+                    own_extensions.back().push_back(ext);
+                }
+                if (box.bigEnd(d) == domain.bigEnd(d) && transverse_ng[d] > 0) {
+                    auto ext = span;
+                    ext.setRange(d, domain.bigEnd(d) + 1, transverse_ng[d]);
+                    own_extensions.back().push_back(ext);
+                }
+            }
             // Only valid face data and its physical extensions may be donors.
             // Internal ghosts can contain stale coarse/fine fallback values.
             for (int d = 0; d < AMREX_SPACEDIM; ++d) {
@@ -151,6 +325,17 @@ void fill_transverse_ghosts(
             mfab.const_array(destination_indices[mfi.index()]));
         completed[mfi].copy<amrex::RunOn::Device>(
             src, box, dcomp, box, 0, ncomp);
+        // The slab and the destination share the grid's owner
+        const int islab = slab_of_grid[destination_indices[mfi.index()]];
+        if (islab >= 0) {
+            for (const auto& ext : own_extensions[islab]) {
+                const auto ebox = ext & box;
+                if (ebox.ok()) {
+                    completed[mfi].copy<amrex::RunOn::Device>(
+                        slab[islab], ebox, 0, ebox, 0, ncomp);
+                }
+            }
+        }
     }
     completed.ParallelCopy(
         donors, 0, 0, ncomp, amrex::IntVect(0), amrex::IntVect(0),

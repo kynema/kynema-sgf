@@ -6,6 +6,7 @@
 #include <string>
 #include <sstream>
 #include <unordered_set>
+#include "AMReX_Print.H"
 #include "AMReX_Vector.H"
 
 namespace amrex {
@@ -15,6 +16,37 @@ const char* buildInfoGetGitHash(int i);
 namespace kynema_sgf::ioutils {
 
 void goto_next_line(std::istream& is);
+
+template <typename Parser, typename T>
+void query_with_legacy_name(
+    const Parser& pp,
+    const std::string& name,
+    const std::string& legacy_name,
+    T& value)
+{
+    const bool has_name = pp.contains(name);
+    const bool has_legacy_name = pp.contains(legacy_name);
+
+    if (has_name) {
+        pp.query(name, value);
+    } else if (has_legacy_name) {
+        pp.query(legacy_name, value);
+    }
+
+    if (has_legacy_name) {
+        if (has_name) {
+            amrex::Print() << "WARNING: both " << name
+                           << " and legacy input argument " << legacy_name
+                           << " are specified; " << legacy_name
+                           << " will be ignored. Please update to " << name
+                           << ".\n";
+        } else {
+            amrex::Print() << "WARNING: legacy input argument " << legacy_name
+                           << " was specified; please update to " << name
+                           << ".\n";
+        }
+    }
+}
 
 AMREX_INLINE std::string kynema_sgf_version()
 {
@@ -31,7 +63,7 @@ AMREX_INLINE std::string timestamp()
     return tstamp;
 }
 
-/** Generate field names for multi-component fields
+/* Generate field names for multi-component fields
  *
  *  Function generates variable names based on the number of components in the
  *  field. If the field is a scalar, it just inserts the variable name. For
@@ -77,7 +109,7 @@ AMREX_INLINE void assert_with_message(const bool val, const std::string& msg)
     }
 }
 
-/** Read a flattened 2D grid file
+/* Read a flattened 2D grid file
  *
  *  File is assumed to contain a single column with the following data:
  *  [nx, ny, x values (len = nx), y values (len = ny), z values (len = nx * ny)]

@@ -13,11 +13,10 @@ using namespace amrex::literals;
 
 namespace kynema_sgf {
 
-/** Interface for Ocean Waves boundary data
+/* Interface for Ocean Waves boundary data
  *
  *  This class performs the necessary field operations to provide
  *  available wave data at the boundaries
- *
  */
 class OceanWavesBoundary : public FieldBoundary::Register<OceanWavesBoundary>
 {
@@ -33,6 +32,9 @@ public:
     void pre_predictor_work() override;
 
     void post_advance_work() override {}
+
+    [[nodiscard]] bool provides_inflow_values(
+        const Field& field, amrex::Orientation ori) const override;
 
     void set_velocity(
         int lev,

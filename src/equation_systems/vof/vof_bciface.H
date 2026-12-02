@@ -5,9 +5,7 @@
 
 namespace kynema_sgf {
 
-/** BC interface for VOF
- *  \ingroup vof
- */
+/* BC interface for VOF */
 
 class BCVOF : public BCIface
 {
@@ -70,26 +68,12 @@ protected:
             }
         }
     }
-    // Copied from BC interface for scalars
-    void read_values() override
+    amrex::Array<const std::string, 3> inflow_udfs() override
     {
-        const auto& fname = m_field.name();
-        const auto& bctype = m_field.bc_type();
-        auto& bcval = m_field.bc_values();
-        const int ndim = m_field.num_comp();
-        for (amrex::OrientationIter oit; oit != nullptr; ++oit) {
-            auto ori = oit();
-            const auto& bcid = bcnames[ori];
-            const auto bct = bctype[ori];
-
-            amrex::ParmParse pp(bcid);
-            if (bct == BC::mass_inflow || bct == BC::mass_inflow_outflow) {
-                pp.getarr(fname, bcval[ori], 0, ndim);
-            } else {
-                pp.queryarr(fname, bcval[ori], 0, ndim);
-            }
-        }
+        return {"ConstDirichlet", "ConstDirichlet", "ConstDirichlet"};
     }
+
+    void read_values() override { read_inflow_values(); }
 };
 
 class BCDensityMod : public BCIface
@@ -152,25 +136,12 @@ protected:
         }
     }
 
-    void read_values() override
+    amrex::Array<const std::string, 3> inflow_udfs() override
     {
-        const auto& fname = m_field.name();
-        const auto& bctype = m_field.bc_type();
-        auto& bcval = m_field.bc_values();
-        const int ndim = m_field.num_comp();
-        for (amrex::OrientationIter oit; oit != nullptr; ++oit) {
-            auto ori = oit();
-            const auto& bcid = bcnames[ori];
-            const auto bct = bctype[ori];
-
-            amrex::ParmParse pp(bcid);
-            if (bct == BC::mass_inflow || bct == BC::mass_inflow_outflow) {
-                pp.getarr(fname, bcval[ori], 0, ndim);
-            } else {
-                pp.queryarr(fname, bcval[ori], 0, ndim);
-            }
-        }
+        return {"ConstDirichlet", "ConstDirichlet", "ConstDirichlet"};
     }
+
+    void read_values() override { read_inflow_values(); }
 };
 
 } // namespace kynema_sgf

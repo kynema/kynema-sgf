@@ -37,6 +37,7 @@ adaptivity
 advected
 advection
 aero
+amg
 amr
 amrex
 anelastic
@@ -65,13 +66,13 @@ dimensionalize
 discretization
 discretized
 discretizes
-doxygen
 dropdown
 dt
 enstrophy
 exawind
 executables
 fidelities
+fillpatch
 fllc
 freestream
 frontend
