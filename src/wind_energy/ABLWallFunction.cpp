@@ -207,7 +207,16 @@ void ABLWallFunction::update_umean(
 
 void ABLWallFunction::update_tflux(const amrex::Real tflux)
 {
-    m_mo.surf_temp_flux = tflux;
+    // The flux of the mesoscale file applies only to a constant surface heat
+    // flux. With a surface temperature (surface_temp_rate or
+    // surface_temp_timetable), update_umean has already set the flux of this
+    // step; overwriting it here would only change the reported flux (ABLStats
+    // Q).
+    if (m_tempflux) {
+        m_mo.surf_temp_flux = tflux;
+        amrex::Print() << "Current surface temperature flux: " << tflux
+                       << " K-m/s" << '\n';
+    }
 }
 
 ABLVelWallFunc::ABLVelWallFunc(
