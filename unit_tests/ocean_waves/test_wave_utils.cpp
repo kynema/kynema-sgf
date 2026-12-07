@@ -175,7 +175,7 @@ TEST_F(WaveUtilsTest, liquid_centroid_z)
     EXPECT_NEAR(wu::liquid_centroid_z(-5.0_rt, zc, dz), 0.2_rt, tol);
     // Surface inside the cell: midpoint of [z_bottom, eta]
     EXPECT_NEAR(wu::liquid_centroid_z(0.35_rt, zc, dz), 0.275_rt, tol);
-    // Within the cell, never above the surface or the cell center
+    // Within cell, never above surface or cell center
     for (int n = 0; n <= 100; ++n) {
         const amrex::Real eta = 0.2_rt + (0.002_rt * n);
         const amrex::Real z = wu::liquid_centroid_z(eta, zc, dz);

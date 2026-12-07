@@ -66,8 +66,8 @@ protected:
         }
     }
 
-    // Linear waves with a wave generation boundary at x-low and the given gas
-    // velocity there; fields initialized and boundaries filled
+    // Linear waves, wave generation at x-low with given gas velocity; fields
+    // initialized, boundaries filled
     void init_wave_generation_case(
         const amrex::Vector<amrex::Real>& gas_vel,
         const amrex::Real phase_offset)
@@ -247,12 +247,10 @@ amrex::Real gas_velocity_error(
     return error_total;
 }
 
-// Expected inflow-boundary velocity: target velocity where the target has
-// liquid; in gas-only cells, the candidate wave velocity (target velocity of
-// the liquid cell below for the first gas cell, half of the target velocity
-// two cells below for the second) where its magnitude exceeds that of the gas
-// boundary velocity, otherwise the gas velocity. gas_vel is the prescribed gas
-// boundary velocity, so the expectation does not depend on the filled field.
+// Expected inflow-boundary velocity: target where target has liquid; in gas
+// cells, candidate wave velocity (1st gas cell: target of liquid cell below;
+// 2nd: half of target two cells below) where larger in magnitude than gas_vel
+// (prescribed, so independent of filled field), else gas_vel
 void make_target_velocity(
     kynema_sgf::Field& ow_velocity,
     kynema_sgf::Field& ow_vof,
@@ -264,7 +262,7 @@ void make_target_velocity(
     for (int lev = 0; lev < ow_vof.repo().num_active_levels(); ++lev) {
         const auto& ow_vel_arrs = ow_velocity(lev).arrays();
         const auto& ow_vof_arrs = ow_vof(lev).const_arrays();
-        // Only gas cells are modified; they read liquid-cell targets only
+        // Only gas cells modified; they read only liquid-cell targets
         amrex::ParallelFor(
             ow_vof(lev), amrex::IntVect(2), ow_velocity.num_comp(),
             [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k, int n) {
@@ -370,10 +368,9 @@ amrex::Real uface_bdy_error(kynema_sgf::Field& comp, kynema_sgf::Field& targ)
     return error_total;
 }
 
-// Position of a gas cell in the column at the x-low boundary ghost cell
-// (i = -1): 1 for the first gas cell above target liquid, 2 for the second,
-// 3 for any other gas cell, 0 for target liquid or undetermined (column below
-// not available in this box)
+// Gas cell position in x-low ghost column (i = -1): 1 = first gas cell above
+// target liquid, 2 = second, 3 = other gas, 0 = liquid or undetermined (column
+// below not in box)
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int gas_cell_position(
     amrex::Array4<amrex::Real const> const& f, const int j, const int k)
 {
@@ -391,15 +388,12 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int gas_cell_position(
     return (f(i, j, k - 2) > tol) ? 2 : 3;
 }
 
-// Independent check of the gas-cell wave velocity at the x-low boundary for a
-// zero gas boundary velocity, where the wave velocity always wins: the first
-// gas cell above the target liquid has the target velocity of the liquid cell
-// below, the second has half of the target velocity two cells below, and all
-// other gas cells keep the zero gas velocity. comp is the cell-centered
-// velocity (boundary ghost cells at i = -1, ncomp components) or, with
-// face = true, the x-face velocity (boundary faces at i = 0). Returns the max
-// error, the numbers of first, second, and other gas cells checked, and the
-// max candidate magnitude in first gas cells.
+// Independent check of gas-cell wave velocity at x-low for zero gas velocity
+// (wave velocity always wins): 1st gas cell = target of liquid cell below, 2nd
+// = half of target two cells below, others = 0. comp: cell-centered velocity
+// (ghosts at i = -1, ncomp components) or, with face = true, x-face velocity
+// (faces at i = 0). Returns max error, counts of 1st/2nd/other gas cells, max
+// candidate magnitude in 1st gas cells
 std::array<amrex::Real, 5> gas_extension_check(
     kynema_sgf::Field& comp,
     kynema_sgf::Field& ow_vof,
@@ -468,9 +462,8 @@ std::array<amrex::Real, 5> gas_extension_check(
     return result;
 }
 
-// Max error of linear-wave target velocity vs. theory at the liquid-centroid
-// height (valid cells with x < x_max), and the number of cells containing the
-// free surface
+// Max error of linear-wave target velocity vs. theory at liquid-centroid height
+// (valid cells, x < x_max), and number of free-surface cells
 std::pair<amrex::Real, amrex::Real> linear_target_velocity_check(
     kynema_sgf::Field& ow_vel,
     const amrex::Real wave_height,
@@ -800,9 +793,8 @@ TEST_F(OceanWavesOpTest, set_inflow_sibling)
 
 TEST_F(OceanWavesOpTest, boundary_fill_gas_extension)
 {
-    // Zero gas velocity and a wave phase with nonzero horizontal and vertical
-    // velocity at the boundary, so the wave velocity is used in the first two
-    // gas cells above the target liquid
+    // Zero gas velocity, wave phase with nonzero u and w at boundary: wave
+    // velocity used in first two gas cells
     constexpr amrex::Real tol =
         std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
     init_wave_generation_case(
@@ -843,9 +835,8 @@ TEST_F(OceanWavesOpTest, set_inflow_sibling_gas_extension)
 
 TEST_F(OceanWavesOpTest, linear_target_velocity_at_liquid_centroid)
 {
-    // Linear-wave target velocity is the theory evaluated at the
-    // liquid-centroid height from the known surface elevation, not
-    // interpolated afterward
+    // Target velocity = theory at liquid-centroid height from known surface
+    // elevation (not interpolated afterward)
     constexpr amrex::Real tol =
         std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
     constexpr amrex::Real wave_height = 0.05_rt;
@@ -883,11 +874,11 @@ TEST_F(OceanWavesOpTest, linear_target_velocity_at_liquid_centroid)
     for (int lev = 0; lev < repo.num_active_levels(); ++lev) {
         oceanwaves.initialize_fields(lev, mesh().Geom(lev));
     }
-    // Sets the target fields at t = 0
+    // Target fields at t = 0
     oceanwaves.post_init_actions();
 
-    // Generation zone only: downstream of it, targets are blended toward the
-    // quiescent outlet profile starting 1.5 beach lengths from the outlet
+    // Generation zone only: downstream, targets blend toward quiescent outlet
+    // profile from 1.5 beach lengths before outlet
     const auto& prob_lo = mesh().Geom(0).ProbLoArray();
     const auto [err, n_surface] = linear_target_velocity_check(
         repo.get_field("ow_velocity"), wave_height, wave_length, water_depth,

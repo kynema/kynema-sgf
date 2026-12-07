@@ -96,7 +96,7 @@ struct InitDataOp<LinearWaves>
                     0.5_rt);
                 const amrex::Real phase = (wave_number * x) - phase_offset;
 
-                // Wave profile, with velocity evaluated at height zv
+                // Wave profile, velocity at height zv
                 const amrex::Real eta_w =
                     (wave_height / 2.0_rt * std::cos(phase)) + zero_sea_level;
                 const auto wave_profile = [=](const amrex::Real zv) {
@@ -136,8 +136,8 @@ struct InitDataOp<LinearWaves>
                 if (phi + cell_length_2D >= 0) {
                     if (multiphase_mode && utils::surface_below_cell_top(
                                                local_profile[3], z, dx[2])) {
-                        // Liquid velocity at the approx. liquid centroid
-                        // height of the local free surface, as for targets
+                        // Liquid velocity at approx. liquid centroid height of
+                        // local free surface (as for targets)
                         local_profile = local_profile_at(
                             utils::liquid_centroid_z(
                                 local_profile[3], z, dx[2]));
@@ -183,7 +183,7 @@ struct UpdateTargetFieldsOp<LinearWaves>
             const amrex::Real zero_sea_level = wdata.zsl;
             const amrex::Real g = wdata.g;
             const amrex::Real current = wdata.current;
-            // Single-phase (waves as terrain): targets stay at cell centers
+            // Single-phase (waves as terrain): targets at cell centers
             const bool multiphase_mode =
                 sim.physics_manager().contains("MultiPhase");
 
@@ -212,8 +212,8 @@ struct UpdateTargetFieldsOp<LinearWaves>
                     const amrex::Real cell_length_2D =
                         std::sqrt((dx[0] * dx[0]) + (dx[2] * dx[2]));
                     if (phi[nbx](i, j, k) + cell_length_2D >= 0) {
-                        // Liquid velocity at the approx. liquid centroid
-                        // height, from the known surface elevation
+                        // Liquid velocity at approx. liquid centroid height
+                        // from known surface elevation
                         const amrex::Real z_liq =
                             multiphase_mode
                                 ? utils::liquid_centroid_z(eta, z, dx[2])

@@ -101,8 +101,8 @@ void OceanWavesBoundary::set_velocity(
     const auto& domain = geom.growPeriodicDomain(nghost);
 
     const bool terrain_and_vof_exist = m_terrain_exists && m_vof_exists;
-    // The gas-cell wave velocity extension applies only in multiphase
-    // simulations; with waves as terrain, the boundary values are kept
+    // Gas-cell wave velocity extension: multiphase only (waves as terrain keep
+    // boundary values)
     const bool extend_into_gas = m_vof_exists;
 
     for (amrex::OrientationIter oit; oit != nullptr; ++oit) {
@@ -149,11 +149,10 @@ void OceanWavesBoundary::set_velocity(
                     if (targ_vof(iv) > constants::VOF_TOL) {
                         arr(iv, dcomp + n) = targ_arr(iv, orig_comp + n);
                     } else if (extend_into_gas) {
-                        // Gas-only cells above target liquid: candidate is the
-                        // wave velocity of the liquid cell below (first gas
-                        // cell) or half of it from two cells below (second gas
-                        // cell). It replaces the existing (gas) value only
-                        // where its magnitude is larger.
+                        // Gas cells above target liquid: wave velocity of
+                        // liquid cell below (1st gas cell) or half of that from
+                        // two cells below (2nd); used only where larger in
+                        // magnitude than existing gas value
                         bool has_cand = false;
                         amrex::Real cand = 0.0_rt;
                         if (targ_vof.contains(iv + below) &&
@@ -295,8 +294,8 @@ void OceanWavesBoundary::set_inflow_sibling_velocity(
     BL_PROFILE("kynema-sgf::OceanWavesBoundary::set_inflow_sibling_velocity");
 
     const bool terrain_and_vof_exist = m_terrain_exists && m_vof_exists;
-    // The gas-cell wave velocity extension applies only in multiphase
-    // simulations; with waves as terrain, the boundary values are kept
+    // Gas-cell wave velocity extension: multiphase only (waves as terrain keep
+    // boundary values)
     const bool extend_into_gas = m_vof_exists;
     const auto& bctype = fld.bc_type();
     const auto& geom = fld.repo().mesh().Geom(lev);
@@ -361,11 +360,11 @@ void OceanWavesBoundary::set_inflow_sibling_velocity(
                         if (targ_vof(cc_iv) > constants::VOF_TOL) {
                             marr(i, j, k, 0) = targ_arr(cc_iv, fdir);
                         } else if (extend_into_gas) {
-                            // Gas-only cells above target liquid: wave
-                            // velocity of the liquid cell below (first gas
-                            // cell) or half of it from two cells below
-                            // (second), used only where its magnitude exceeds
-                            // the existing (gas) face velocity
+                            // Gas cells above target liquid: wave velocity of
+                            // liquid cell below (1st gas cell) or half of that
+                            // from two cells below (2nd); used only where
+                            // larger in magnitude than existing gas face
+                            // velocity
                             bool has_cand = false;
                             amrex::Real cand = 0.0_rt;
                             if (targ_vof.contains(cc_below) &&

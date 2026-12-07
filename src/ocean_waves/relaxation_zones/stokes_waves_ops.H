@@ -163,8 +163,8 @@ struct InitDataOp<StokesWaves>
                 if (phi + cell_length_2D >= 0) {
                     if (multiphase_mode && utils::surface_below_cell_top(
                                                local_profile[3], z, dx[2])) {
-                        // Liquid velocity at the approx. liquid centroid
-                        // height of the local free surface, as for targets
+                        // Liquid velocity at approx. liquid centroid height of
+                        // local free surface (as for targets)
                         const amrex::Real z_liq = utils::liquid_centroid_z(
                             local_profile[3], z, dx[2]);
                         amrex::Real eta_c{0.0_rt}, u_c{0.0_rt}, v_c{0.0_rt},
@@ -224,7 +224,7 @@ struct UpdateTargetFieldsOp<StokesWaves>
             const amrex::Real zero_sea_level = wdata.zsl;
             const amrex::Real g = wdata.g;
             const int order = wdata.order;
-            // Single-phase (waves as terrain): targets stay at cell centers
+            // Single-phase (waves as terrain): targets at cell centers
             const bool multiphase_mode =
                 sim.physics_manager().contains("MultiPhase");
 
@@ -248,8 +248,8 @@ struct UpdateTargetFieldsOp<StokesWaves>
                     const amrex::Real cell_length_2D =
                         std::sqrt((dx[0] * dx[0]) + (dx[2] * dx[2]));
                     if (phi[nbx](i, j, k) + cell_length_2D >= 0) {
-                        // Liquid velocity at the approx. liquid centroid
-                        // height, from the known surface elevation
+                        // Liquid velocity at approx. liquid centroid height
+                        // from known surface elevation
                         if (multiphase_mode &&
                             utils::surface_below_cell_top(eta, z, dx[2])) {
                             const amrex::Real z_liq =
