@@ -38,8 +38,7 @@ struct ReadInputsOp<LinearWaves>
             // waves as terrain (single phase), keep the terrain kinematics
             amrex::Vector<std::string> physics;
             pp_incflo.queryarr("physics", physics);
-            if (std::find(physics.begin(), physics.end(), "MultiPhase") ==
-                physics.end()) {
+            if (std::ranges::find(physics, "MultiPhase") == physics.end()) {
                 wdata.zero_mass_transport = false;
             }
         }

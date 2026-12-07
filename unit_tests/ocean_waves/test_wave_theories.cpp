@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <numbers>
 #include "ks_test_utils/MeshTest.H"
 #include "ks_test_utils/iter_tools.H"
@@ -531,12 +533,16 @@ TEST_F(WaveTheoriesTest, StokesWaveLengthZeroMassTransport)
         rz::stokes_zero_mass_transport_current(order, L1, depth, height, g);
     const amrex::Real c1 =
         rz::stokes_wave_speed(order, L1, depth, height, g, u1);
-    EXPECT_NEAR(L1 / c1, period, 1.0e-8_rt);
+    // Period error from the dispersion residual, limited by the precision
+    const amrex::Real period_tol = std::max<amrex::Real>(
+        1.0e-8_rt,
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e2_rt * period);
+    EXPECT_NEAR(L1 / c1, period, period_tol);
     // Zero-current wave speed from the same function matches the existing
     // dispersion solution
     const amrex::Real c0 =
         rz::stokes_wave_speed(order, L0, depth, height, g, 0.0_rt);
-    EXPECT_NEAR(L0 / c0, period, 1.0e-8_rt);
+    EXPECT_NEAR(L0 / c0, period, period_tol);
 }
 
 } // namespace kynema_sgf_tests

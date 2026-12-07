@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include "AMReX_FArrayBox.H"
 #include "src/utilities/math_ops.H"
@@ -381,6 +382,12 @@ AMREX_FORCE_INLINE amrex::Real stokes_wave_length_zero_mass_transport(
     amrex::Real f1 = f(k1);
     int iter = 0;
     while (std::abs(f1) > tol && iter < iter_max) {
+        // Stop where the residual no longer changes at the working precision
+        // (tol can be below what single precision resolves)
+        if (std::abs(f1 - f0) <=
+            std::numeric_limits<amrex::Real>::epsilon() * omega) {
+            break;
+        }
         const amrex::Real k2 = k1 - (f1 * (k1 - k0) / (f1 - f0));
         k0 = k1;
         f0 = f1;

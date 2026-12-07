@@ -110,7 +110,7 @@ The following input arguments are only valid for the LinearWaves and StokesWave 
    water level ahead of the numerical beach and induces a return current that the target
    wave theory does not include. By default, a uniform return current is added that
    cancels the mass transport (no depth-averaged mass transport, Stokes' second
-   approximation; Fenton 1990, Eqs. 1, 2, 7, and 10), as in a closed physical wave flume.
+   approximation; Fenton 1990, equations 1, 2, 7, and 10), as in a closed physical wave flume.
    The current is applied to the fluid velocity and to the wave speed, so for a specified
    ``wave_period`` the wavelength is computed accordingly, and it is reported in the
    output; the numerical beach still relaxes to still water. Set to false to use the
