@@ -136,39 +136,39 @@ Sample C++ code
 
        ~CFDSim();
 
-       //! Return the AMR mesh hierarchy
+       // Return the AMR mesh hierarchy
        amrex::AmrCore& mesh() { return m_mesh; }
        const amrex::AmrCore& mesh() const { return m_mesh; }
 
-       //! Return simulation time control
+       // Return simulation time control
        SimTime& time() { return m_time; }
        const SimTime& time() const { return m_time; }
 
-       //! Return the field repository
+       // Return the field repository
        FieldRepo& repo() { return m_repo; }
        const FieldRepo& repo() const { return m_repo; }
 
-       //! Return the PDE manager instance
+       // Return the PDE manager instance
        pde::PDEMgr& pde_manager() { return m_pde_mgr; }
        const pde::PDEMgr& pde_manager() const { return m_pde_mgr; }
 
-       //! Return the physics manager instance
+       // Return the physics manager instance
        PhysicsMgr& physics_manager() { return m_physics_mgr; }
        const PhysicsMgr& physics_manager() const { return m_physics_mgr; }
 
-       //! Return a vector of physics instances active in this simulation
+       // Return a vector of physics instances active in this simulation
        PhysicsMgr::TypeVector& physics() { return m_physics_mgr.objects(); }
        const PhysicsMgr::TypeVector& physics() const { return m_physics_mgr.objects(); }
 
-       //! Return the turbulence model instance used in this simulation
+       // Return the turbulence model instance used in this simulation
        turbulence::TurbulenceModel& turbulence_model() { return *m_turbulence; }
        const turbulence::TurbulenceModel& turbulence_model() const
        { return *m_turbulence; }
 
-       //! Initialize the turbulence model after reading necessary inputs
+       // Initialize the turbulence model after reading necessary inputs
        void create_turbulence_model();
 
-       //! Initialize the different physics models based on user inputs
+       // Initialize the different physics models based on user inputs
        void init_physics();
 
    private:
