@@ -280,12 +280,11 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void stokes_coefficients(
     }
 }
 
-// Eulerian mean current (Fenton's u1-bar) for which there is no mass transport
-// (Fenton's u2-bar = 0, Stokes' second approximation to the wave speed). From
-// Fenton (1990) Eqs. (1), (2), (7), and (10): u1 = c - ubar and u2 = c - Q/d,
-// so u2 = 0 gives u1 = Q/d - ubar = sqrt(g/k^3)/d (eps^2 D2 + eps^4 D4), with
-// D2 and D4 from Table 1. It is negative: the return current that cancels the
-// mass transport of the waves. D4 is included for orders 4 and 5.
+// Eulerian mean current (Fenton's u1-bar) for zero mass transport (u2-bar = 0,
+// Stokes' second approximation to wave speed). Fenton (1990) Eqs. (1), (2),
+// (7), (10): u1 = c - ubar, u2 = c - Q/d, so u2 = 0 gives u1 = Q/d - ubar,
+// i.e., u1 = sqrt(g/k^3)/d (eps^2 D2 + eps^4 D4) with D2, D4 from Table 1.
+// Negative (return current); D4 for orders 4 and 5
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
 stokes_zero_mass_transport_current(
     const int stokes_order,
@@ -297,7 +296,7 @@ stokes_zero_mass_transport_current(
     const amrex::Real k = 2.0_rt * std::numbers::pi_v<amrex::Real> / wavelength;
     amrex::Real kd = k * water_depth;
     kd = amrex::min<amrex::Real>(kd, 50.0_rt * std::numbers::pi_v<amrex::Real>);
-    // Exponential definitions of S = sech(2kd) and coth(kd)
+    // Exponential forms of S = sech(2kd) and coth(kd)
     const amrex::Real S =
         2.0_rt * std::exp(2.0_rt * kd) / (std::exp(4.0_rt * kd) + 1.0_rt);
     const amrex::Real CTh =
@@ -315,8 +314,8 @@ stokes_zero_mass_transport_current(
     return std::sqrt(g / utils::powi(k, 3)) / water_depth * sum;
 }
 
-// Wave speed in the fixed frame for a given mean current u1 (Fenton 1990 Eqs.
-// (1) and (7)): c = u1 + ubar, ubar = sqrt(g/k) (C0 + eps^2 C2 + eps^4 C4)
+// Fixed-frame wave speed for mean current u1 (Fenton 1990 Eqs. (1), (7)):
+// c = u1 + ubar, ubar = sqrt(g/k) (C0 + eps^2 C2 + eps^4 C4)
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real stokes_wave_speed(
     const int stokes_order,
     const amrex::Real wavelength,
@@ -350,10 +349,9 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real stokes_wave_speed(
     return mean_current + (ubar * std::sqrt(g / k));
 }
 
-// Wavelength for a given period with no mass transport (Fenton 1990 Eq. (11)),
-// by secant iterations on k c(k) - omega = 0 starting from the wavelength for
-// zero mean current. Returns a negative value on failure (as
-// stokes_wave_length).
+// Wavelength for given period, no mass transport (Fenton 1990 Eq. (11)): secant
+// iterations on k c(k) - omega = 0 from zero-current wavelength. Negative on
+// failure (as stokes_wave_length)
 AMREX_FORCE_INLINE amrex::Real stokes_wave_length_zero_mass_transport(
     const amrex::Real T,
     const amrex::Real d,
@@ -382,8 +380,8 @@ AMREX_FORCE_INLINE amrex::Real stokes_wave_length_zero_mass_transport(
     amrex::Real f1 = f(k1);
     int iter = 0;
     while (std::abs(f1) > tol && iter < iter_max) {
-        // Stop where the residual no longer changes at the working precision
-        // (tol can be below what single precision resolves)
+        // Stop when residual stagnates at working precision (tol may be below
+        // single precision)
         if (std::abs(f1 - f0) <=
             std::numeric_limits<amrex::Real>::epsilon() * omega) {
             break;
@@ -442,8 +440,8 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void stokes_waves(
         b31, a42, a44, b42, b44, c4, a51, a53, a55, b53, b55);
 
     const amrex::Real eps = wavenumber * wave_height / 2.0_rt; // Steepness (ka)
-    // Wave speed in the fixed frame: Eulerian mean current plus the mean
-    // fluid speed in the frame of the wave (Fenton 1990 Eqs. (1) and (7))
+    // Fixed-frame wave speed: Eulerian mean current plus mean fluid speed in
+    // wave frame (Fenton 1990 Eqs. (1), (7))
     const amrex::Real c =
         mean_current +
         ((c0 + (utils::powi(eps, 2) * c2) + (utils::powi(eps, 4) * c4)) *

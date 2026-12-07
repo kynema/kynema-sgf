@@ -68,8 +68,8 @@ protected:
             pp.add("use_godunov", 1);
         }
     }
-    //! Linear-wave targets at t = 0 (generation zone 2 m = 2 wavelengths);
-    //! returns the bottom-row mean of the x target velocity in that zone
+    // Linear-wave targets at t = 0 (generation zone 2 m = 2 wavelengths);
+    // returns bottom-row mean of x target velocity there
     amrex::Real linear_target_bottom_mean_u(const int zero_mass_transport)
     {
         populate_parameters();
@@ -338,8 +338,7 @@ amrex::Real uface_bdy_error(kynema_sgf::Field& comp, kynema_sgf::Field& targ)
     return error_total;
 }
 
-//! Mean of the x target velocity over the bottom row of cells with x < x_max
-//! (valid cells only)
+// Bottom-row mean of x target velocity (valid cells, x < x_max)
 amrex::Real
 bottom_row_mean_u(kynema_sgf::Field& ow_vel, const amrex::Real x_max)
 {
@@ -636,9 +635,8 @@ TEST_F(OceanWavesOpTest, set_inflow_sibling)
 
 TEST_F(OceanWavesOpTest, linear_zero_mass_transport_default)
 {
-    // By default, linear-wave targets include the uniform return current that
-    // cancels the mass transport; over whole wavelengths of the bottom row the
-    // wave part averages out, leaving the current
+    // Default: targets include return current; over whole wavelengths of bottom
+    // row the wave part averages out, leaving the current
     constexpr amrex::Real g = 9.81_rt;
     const amrex::Real k = 2.0_rt * std::numbers::pi_v<amrex::Real>;
     const amrex::Real eps = k * 0.05_rt / 2.0_rt;
@@ -652,7 +650,7 @@ TEST_F(OceanWavesOpTest, linear_zero_mass_transport_default)
 
 TEST_F(OceanWavesOpTest, linear_zero_mass_transport_off)
 {
-    // With zero_mass_transport = false, there is no mean current
+    // zero_mass_transport = false: no mean current
     const amrex::Real mean_u = linear_target_bottom_mean_u(0);
     EXPECT_NEAR(mean_u, 0.0_rt, 1.0e-10_rt);
 }

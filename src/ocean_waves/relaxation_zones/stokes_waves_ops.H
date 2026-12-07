@@ -44,8 +44,8 @@ struct ReadInputsOp<StokesWaves>
         pp.get("order", wdata.order);
         pp.query("zero_mass_transport", wdata.zero_mass_transport);
         {
-            // Only multiphase simulations have a water mass to conserve; with
-            // waves as terrain (single phase), keep the terrain kinematics
+            // Multiphase only (water mass to conserve); waves as terrain keep
+            // terrain kinematics
             amrex::Vector<std::string> physics;
             pp_incflo.queryarr("physics", physics);
             if (std::ranges::find(physics, "MultiPhase") == physics.end()) {

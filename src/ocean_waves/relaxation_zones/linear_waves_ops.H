@@ -34,8 +34,8 @@ struct ReadInputsOp<LinearWaves>
         pp.get("wave_height", wdata.wave_height);
         pp.query("zero_mass_transport", wdata.zero_mass_transport);
         {
-            // Only multiphase simulations have a water mass to conserve; with
-            // waves as terrain (single phase), keep the terrain kinematics
+            // Multiphase only (water mass to conserve); waves as terrain keep
+            // terrain kinematics
             amrex::Vector<std::string> physics;
             pp_incflo.queryarr("physics", physics);
             if (std::ranges::find(physics, "MultiPhase") == physics.end()) {
@@ -43,9 +43,9 @@ struct ReadInputsOp<LinearWaves>
             }
         }
         if (wdata.zero_mass_transport) {
-            // Uniform return current that cancels the (second-order) mass
-            // transport of the waves, u1 = sqrt(g/k^3)/d eps^2 D2 with
-            // D2 = -sqrt(coth(kd))/2 (Fenton 1990, Table 1 and Eq. (10))
+            // Return current cancelling (second-order) mass transport
+            // (Fenton 1990, Table 1, Eq. (10)):
+            // u1 = sqrt(g/k^3)/d eps^2 D2, D2 = -sqrt(coth(kd))/2
             const amrex::Real k =
                 2.0_rt * std::numbers::pi_v<amrex::Real> / wdata.wave_length;
             const amrex::Real eps = k * wdata.wave_height / 2.0_rt;
@@ -114,8 +114,8 @@ struct InitDataOp<LinearWaves>
         const amrex::Real phase_offset = wdata.wave_phase_offset;
         const amrex::Real water_depth = wdata.water_depth;
         const amrex::Real current = wdata.current;
-        // Return current (no mass transport) belongs to the wave solution, so
-        // it is not applied in the quiescent outlet region
+        // Return current is part of the wave solution: not applied in quiescent
+        // outlet region
         const amrex::Real mean_current = wdata.mean_current;
 
         amrex::ParallelFor(
@@ -205,8 +205,7 @@ struct UpdateTargetFieldsOp<LinearWaves>
             const amrex::Real water_depth = wdata.water_depth;
             const amrex::Real zero_sea_level = wdata.zsl;
             const amrex::Real g = wdata.g;
-            // Uniform current: specified current plus the return current, if
-            // any
+            // Uniform current: specified plus return current (if any)
             const amrex::Real current = wdata.current + wdata.mean_current;
 
             amrex::ParallelFor(

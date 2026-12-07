@@ -419,8 +419,8 @@ TEST_F(WaveTheoriesTest, StokesWaveLength)
 }
 
 namespace {
-//! Period-averaged volume flux per unit span at x = 0, integrated from the bed
-//! to the free surface, for Stokes waves with the given Eulerian mean current
+// Period-averaged volume flux per unit span at x = 0, bed to free surface,
+// Stokes waves with given Eulerian mean current
 amrex::Real stokes_mean_volume_flux(
     const int order,
     const amrex::Real wavelength,
@@ -443,7 +443,7 @@ amrex::Real stokes_mean_volume_flux(
             order, wavelength, depth, height, 0.0_rt, g, 0.0_rt, 0.0_rt, t,
             0.0_rt, kynema_sgf::constants::LOW_NUM,
             kynema_sgf::constants::LARGE_NUM, eta, u, v, w, mean_current);
-        // Midpoint rule from the bed (z = -depth) to the surface eta
+        // Midpoint rule, bed (z = -depth) to surface eta
         const amrex::Real dz = (eta + depth) / nz;
         amrex::Real col = 0.0_rt;
         for (int iz = 0; iz < nz; ++iz) {
@@ -463,8 +463,8 @@ amrex::Real stokes_mean_volume_flux(
 
 TEST_F(WaveTheoriesTest, StokesZeroMassTransportLinearLimit)
 {
-    // At second order the return current is the linear mass transport divided
-    // by the depth: -(eps^2 / 2) sqrt(coth(kd)) sqrt(g / k^3) / d
+    // Second order: return current = linear mass transport / depth, i.e.,
+    // -(eps^2 / 2) sqrt(coth(kd)) sqrt(g / k^3) / d
     namespace rz = kynema_sgf::ocean_waves::relaxation_zones;
     constexpr amrex::Real g = 9.81_rt;
     for (const amrex::Real depth : {0.5_rt, 2.0_rt, 4.0_rt}) {
@@ -486,14 +486,13 @@ TEST_F(WaveTheoriesTest, StokesZeroMassTransportLinearLimit)
 
 TEST_F(WaveTheoriesTest, StokesZeroMassTransportFlux)
 {
-    // Without the return current the waves carry a net volume flux equal to
-    // the Stokes transport -d u1; with it, the net flux vanishes up to the
-    // truncation of the fifth-order theory
+    // Without return current: net volume flux = Stokes transport -d u1; with
+    // it: zero up to fifth-order truncation
     namespace rz = kynema_sgf::ocean_waves::relaxation_zones;
     constexpr amrex::Real g = 9.81_rt;
     constexpr int order = 5;
-    // (wavelength, depth, height): steep deep-water wave as in the regular wave
-    // cases, and a moderate intermediate-depth wave
+    // (wavelength, depth, height): steep deep-water wave (as in regular wave
+    // cases), moderate intermediate-depth wave
     const std::array<std::array<amrex::Real, 3>, 2> cases{
         {{4.0_rt, 4.0_rt, 0.3585_rt}, {4.0_rt, 1.0_rt, 0.15_rt}}};
     for (const auto& cs : cases) {
@@ -512,9 +511,9 @@ TEST_F(WaveTheoriesTest, StokesZeroMassTransportFlux)
 
 TEST_F(WaveTheoriesTest, StokesWaveLengthZeroMassTransport)
 {
-    // Wavelength from the period without mass transport satisfies the
-    // dispersion relation with the return current, and is shorter than the
-    // wavelength for zero mean current (the waves travel against the current)
+    // Wavelength from period without mass transport: satisfies dispersion
+    // relation with return current, shorter than zero-current wavelength (waves
+    // travel against current)
     namespace rz = kynema_sgf::ocean_waves::relaxation_zones;
     constexpr amrex::Real g = 9.81_rt;
     constexpr amrex::Real tol = 1.0e-10_rt;
@@ -533,13 +532,13 @@ TEST_F(WaveTheoriesTest, StokesWaveLengthZeroMassTransport)
         rz::stokes_zero_mass_transport_current(order, L1, depth, height, g);
     const amrex::Real c1 =
         rz::stokes_wave_speed(order, L1, depth, height, g, u1);
-    // Period error from the dispersion residual, limited by the precision
+    // Period error from dispersion residual, limited by precision
     const amrex::Real period_tol = std::max<amrex::Real>(
         1.0e-8_rt,
         std::numeric_limits<amrex::Real>::epsilon() * 1.0e2_rt * period);
     EXPECT_NEAR(L1 / c1, period, period_tol);
-    // Zero-current wave speed from the same function matches the existing
-    // dispersion solution
+    // Zero-current wave speed from same function matches existing dispersion
+    // solution
     const amrex::Real c0 =
         rz::stokes_wave_speed(order, L0, depth, height, g, 0.0_rt);
     EXPECT_NEAR(L0 / c0, period, period_tol);
