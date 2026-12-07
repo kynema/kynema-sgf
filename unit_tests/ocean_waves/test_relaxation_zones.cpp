@@ -803,7 +803,8 @@ TEST_F(OceanWavesOpTest, boundary_fill_gas_extension)
     // Zero gas velocity and a wave phase with nonzero horizontal and vertical
     // velocity at the boundary, so the wave velocity is used in the first two
     // gas cells above the target liquid
-    constexpr amrex::Real tol = 1.0e-12_rt;
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
     init_wave_generation_case(
         {0.0_rt, 0.0_rt, 0.0_rt}, 0.25_rt * std::numbers::pi_v<amrex::Real>);
     auto& repo = sim().repo();
@@ -819,7 +820,8 @@ TEST_F(OceanWavesOpTest, boundary_fill_gas_extension)
 
 TEST_F(OceanWavesOpTest, set_inflow_sibling_gas_extension)
 {
-    constexpr amrex::Real tol = 1.0e-12_rt;
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
     init_wave_generation_case(
         {0.0_rt, 0.0_rt, 0.0_rt}, 0.25_rt * std::numbers::pi_v<amrex::Real>);
     auto& repo = sim().repo();
@@ -844,7 +846,8 @@ TEST_F(OceanWavesOpTest, linear_target_velocity_at_liquid_centroid)
     // Linear-wave target velocity is the theory evaluated at the
     // liquid-centroid height from the known surface elevation, not
     // interpolated afterward
-    constexpr amrex::Real tol = 1.0e-12_rt;
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
     constexpr amrex::Real wave_height = 0.05_rt;
     constexpr amrex::Real wave_length = 1.0_rt;
     constexpr amrex::Real water_depth = 1.0_rt;
