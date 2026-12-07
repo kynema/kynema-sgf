@@ -40,7 +40,7 @@ struct RelaxZonesBaseData
 
     bool has_beach{true};
 
-    bool disable_beach_vof_term{false};
+    bool disable_outlet_vof_term{false};
 
     amrex::Real ramp_period;
 

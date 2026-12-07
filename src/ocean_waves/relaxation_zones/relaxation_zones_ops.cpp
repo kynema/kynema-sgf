@@ -39,7 +39,7 @@ void read_inputs(
 
     pp.query("current", wdata.current);
 
-    pp.query("numerical_beach_disable_vof_term", wdata.disable_beach_vof_term);
+    pp.query("disable_vof_term_in_outlet_zone", wdata.disable_outlet_vof_term);
 
     wdata.has_ramp = pp.contains("timeramp_period");
     if (wdata.has_ramp) {
@@ -184,7 +184,7 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
         const amrex::Real zone_length_y = wdata.zone_length_y;
         const bool has_zone_y = zone_length_y > constants::EPS;
         const bool has_beach = wdata.has_beach;
-        const bool disable_beach_vof_term = wdata.disable_beach_vof_term;
+        const bool disable_outlet_vof_term = wdata.disable_outlet_vof_term;
 
         amrex::ParallelFor(
             velocity(lev), amrex::IntVect(0),
@@ -243,9 +243,10 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
                 bool outside_zones = Gamma + constants::EPS >= 1.0_rt;
 
                 if (!(outside_zones || in_or_near_terrain)) {
-                    // Check for in beach, needed for velocity forcing
-                    const bool in_beach =
-                        has_beach && x + beach_length >= probhi[0];
+                    // Check for in outlet zone, for nuances of vof modification
+                    const bool in_outlet_zone = x + beach_length >= probhi[0];
+                    // Check for in beach, for velocity forcing
+                    const bool in_beach = has_beach && in_outlet_zone;
 
                     // Target already harmonized: inlet/bulk with outlet profile
                     const utils::WaveVec target_profile{
@@ -275,8 +276,8 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
                         (dvf > 0.0_rt) ? (liq_cell_below && cell_has_gas)
                                        : (gas_cell_above && cell_has_liq);
                     const auto prevent_mod =
-                        !allow_mod || disable_beach_vof_term;
-                    dvf = (in_beach && prevent_mod) ? 0.0_rt : dvf;
+                        !allow_mod || disable_outlet_vof_term;
+                    dvf = (in_outlet_zone && prevent_mod) ? 0.0_rt : dvf;
                     volfrac(i, j, k) += rampf * dvf;
                     // Liquid velocity forced only where velocity is known
                     //  - in most of domain, that is where target vof is nonzero
