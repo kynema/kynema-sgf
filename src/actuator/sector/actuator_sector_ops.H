@@ -158,6 +158,13 @@ struct ComputeLoadsOp<ActuatorSector, ActSrcSector>
     void operator()(ActuatorSector::DataType& data);
 };
 
+// Loads with the prescribed motion of the coming step
+template <>
+struct PredictLoadsOp<ActuatorSector, ActSrcSector>
+{
+    void operator()(ActuatorSector::DataType& data);
+};
+
 // Motion is prescribed rather than advanced by a dynamics solver.
 template <>
 struct AdvanceModelOp<ActuatorSector, ActSrcSector>

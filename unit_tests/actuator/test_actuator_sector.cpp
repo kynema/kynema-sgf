@@ -239,8 +239,6 @@ TEST_F(ActuatorSectorTest, prescribed_motion_prepares_load_kinematics)
     const auto& meta = sector.meta();
     const auto& grid = sector.grid();
     const auto positions = grid.pos;
-    // Prescribing the motion also computes the loads with it
-    const auto forces = grid.force;
     const auto counts = meta.theta_counts;
     const auto sample_positions = grid.vel_pos;
     const auto& time = sim().time();
@@ -284,6 +282,7 @@ TEST_F(ActuatorSectorTest, prescribed_motion_prepares_load_kinematics)
                     meta.body_motion->position(t) + e_r * meta.radius[ir];
                 for (int n = 0; n < AMREX_SPACEDIM; ++n) {
                     EXPECT_NEAR(grid.pos[iq][n], position[n], tol);
+                    EXPECT_NEAR(grid.force[iq][n], 0.0_rt, tol);
                 }
             }
         }
@@ -296,7 +295,6 @@ TEST_F(ActuatorSectorTest, prescribed_motion_prepares_load_kinematics)
         force = force + grid.force[i];
         for (int n = 0; n < AMREX_SPACEDIM; ++n) {
             EXPECT_EQ(grid.pos[i][n], positions[i][n]);
-            EXPECT_EQ(grid.force[i][n], forces[i][n]);
         }
     }
     for (int i = 0; i < static_cast<int>(sample_positions.size()); ++i) {

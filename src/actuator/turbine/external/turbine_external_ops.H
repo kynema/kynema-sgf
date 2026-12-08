@@ -438,6 +438,20 @@ void advance_external_turbine(datatype& data)
     ext_step<datatype>(data);
 }
 
+/* Predict the loads at t^{n+1} before the external solver advances
+ *
+ *  Nothing yet: the solver advances with the loads computed from the fluid at
+ *  t^n (ComputeLoadsOp, in post_advance_work).
+ */
+template <typename SolverTurbine, typename SolverData, typename SrcTrait>
+struct PredictLoadsOp<TurbineFromExtSolver<SolverTurbine, SolverData>, SrcTrait>
+{
+    void operator()(
+        typename TurbineFromExtSolver<SolverTurbine, SolverData>::DataType&
+        /*data*/)
+    {}
+};
+
 template <typename SolverTurbine, typename SolverData, typename SrcTrait>
 struct CommunicateModelDataOp<
     TurbineFromExtSolver<SolverTurbine, SolverData>,

@@ -200,6 +200,7 @@ struct UseDefaultOp
     static constexpr bool update_fields = true;
     static constexpr bool prescribe_motion = true;
     static constexpr bool compute_loads = true;
+    static constexpr bool predict_loads = true;
     static constexpr bool advance_model = true;
     static constexpr bool process_outputs = true;
 };
@@ -279,11 +280,6 @@ struct PrescribeModelMotionOp<
             auto tmat = vs::quaternion(wspan, wdata.pitch);
             grid.orientation.assign(npts, tmat);
         }
-
-        // The loads depend on the prescribed motion (actuator velocity and
-        // pitch): recompute them from the velocity sampled after the last
-        // fluid step
-        ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
     }
 };
 
@@ -454,6 +450,23 @@ struct ComputeLoadsOp<
             }
         }
         wdata.at_first_force_call = false;
+    }
+};
+
+/* Loads for the coming step: computed with its prescribed motion (actuator
+ *  velocity and pitch) from the velocity sampled after the last fluid step
+ */
+template <typename ActTrait>
+struct PredictLoadsOp<
+    ActTrait,
+    ActSrcLine,
+    typename std::enable_if_t<
+        std::is_base_of_v<WingType, ActTrait> &&
+        UseDefaultOp<ActTrait, ActSrcLine>::predict_loads>>
+{
+    void operator()(typename ActTrait::DataType& data)
+    {
+        ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
     }
 };
 

@@ -86,6 +86,8 @@ private:
 
     void compute_actuator_loads();
 
+    void predict_actuator_loads();
+
     void advance_actuator_models();
 
     void communicate_actuator_data();

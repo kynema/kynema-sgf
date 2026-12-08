@@ -128,8 +128,9 @@ void Actuator::post_init_actions()
     update_actuator_and_container_positions(m_sim.time().current_time());
     sample_fields();
     update_actuator_data_from_particles();
-    prescribe_actuator_motion();
     compute_actuator_loads();
+    prescribe_actuator_motion();
+    predict_actuator_loads();
     communicate_actuator_data();
     accumulate_actuator_source_terms_for_fluid();
     prepare_outputs();
@@ -165,10 +166,10 @@ void Actuator::post_regrid_actions()
 /* Work before the fluid step from t^n to t^{n+1}
  *
  *  The loads at t^n are from post_advance_work (on the first step, computed
- *  here). Prescribed motion is set for the step, and the actuator types with
- *  prescribed motion recompute their loads with it (PrescribeModelMotionOp).
- *  Models with solved motion advance to t^{n+1}. Positions and forces then go
- *  to the source term for the fluid step.
+ *  here). Prescribed motion is set for the step, and the loads for the step
+ *  are predicted: actuators with prescribed motion compute them with that
+ *  motion (PredictLoadsOp). Models with solved motion advance to t^{n+1}.
+ *  Positions and forces then go to the source term for the fluid step.
  */
 void Actuator::pre_advance_work()
 {
@@ -184,6 +185,7 @@ void Actuator::pre_advance_work()
     m_loads_current = false;
 
     prescribe_actuator_motion();
+    predict_actuator_loads();
     advance_actuator_models();
     communicate_actuator_data();
     accumulate_actuator_source_terms_for_fluid();
@@ -368,6 +370,16 @@ void Actuator::compute_actuator_loads()
     for (auto& ac : m_actuators) {
         if (ac->info().actuator_in_proc) {
             ac->compute_loads();
+        }
+    }
+}
+
+void Actuator::predict_actuator_loads()
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::predict_actuator_loads");
+    for (auto& ac : m_actuators) {
+        if (ac->info().actuator_in_proc) {
+            ac->predict_loads();
         }
     }
 }

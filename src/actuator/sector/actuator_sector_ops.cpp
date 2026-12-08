@@ -749,15 +749,18 @@ void UpdatePosOp<ActuatorSector, ActSrcSector>::operator()(
     sector::update_sample_points(data, data.info().sample_time);
 }
 
-/* Prescribed motion for the coming step, and the loads with it
- *
- *  The loads depend on the prescribed kinematics, so they are recomputed from
- *  the velocity sampled after the last fluid step.
- */
 void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {
     sector::prescribe_motion(data);
+}
+
+/* Loads for the coming step: computed with its prescribed kinematics from the
+ *  velocity sampled after the last fluid step
+ */
+void PredictLoadsOp<ActuatorSector, ActSrcSector>::operator()(
+    ActuatorSector::DataType& data)
+{
     ComputeLoadsOp<ActuatorSector, ActSrcSector>()(data);
 }
 

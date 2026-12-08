@@ -60,6 +60,8 @@ public:
 
     virtual void compute_loads() = 0;
 
+    virtual void predict_loads() = 0;
+
     virtual void advance_model() = 0;
 
     virtual void communicate_model_data() = 0;
@@ -172,6 +174,11 @@ public:
     void compute_loads() override
     {
         ops::ComputeLoadsOp<ActTrait, SrcTrait>()(m_data);
+    }
+
+    void predict_loads() override
+    {
+        ops::PredictLoadsOp<ActTrait, SrcTrait>()(m_data);
     }
 
     void advance_model() override

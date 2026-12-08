@@ -327,10 +327,15 @@ void PrescribeModelMotionOp<Drone, ActSrcDrone>::operator()(
         time.current_time() + (0.5_rt * sector::timestep_width(data.sim()));
     meta.center = meta.body_motion->position(midpoint_time);
     for (auto& rotor : meta.rotors) {
-        sector::prescribe_motion(rotor->data);
+        PrescribeModelMotionOp<ActuatorSector, ActSrcSector>()(rotor->data);
     }
-    // The loads depend on the prescribed kinematics: recompute them from the
-    // velocity sampled after the last fluid step
+}
+
+/* Loads for the coming step: computed with its prescribed kinematics from the
+ *  velocity sampled after the last fluid step
+ */
+void PredictLoadsOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
+{
     ComputeLoadsOp<Drone, ActSrcDrone>()(data);
 }
 

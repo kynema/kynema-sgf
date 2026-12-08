@@ -43,6 +43,13 @@ struct ComputeLoadsOp<Drone, ActSrcDrone>
     void operator()(Drone::DataType& data);
 };
 
+// Loads with the prescribed motion of the coming step
+template <>
+struct PredictLoadsOp<Drone, ActSrcDrone>
+{
+    void operator()(Drone::DataType& data);
+};
+
 // Motion is prescribed rather than advanced by a dynamics solver.
 template <>
 struct AdvanceModelOp<Drone, ActSrcDrone>
