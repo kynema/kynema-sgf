@@ -247,10 +247,11 @@ amrex::Real gas_velocity_error(
     return error_total;
 }
 
-// Expected inflow-boundary velocity: target where target has liquid; in gas
-// cells, candidate wave velocity (1st gas cell: target of liquid cell below;
-// 2nd: half of target two cells below) where larger in magnitude than gas_vel
-// (prescribed, so independent of filled field), else gas_vel
+// Expected inflow-boundary velocity: target in liquid cells; vof-weighted
+// target and gas_vel in mixed cells; in gas cells, candidate (1st gas cell:
+// boundary velocity of cell below; 2nd: half of that two cells below) where
+// larger in magnitude than gas_vel (prescribed, so independent of filled
+// field), else gas_vel
 void make_target_velocity(
     kynema_sgf::Field& ow_velocity,
     kynema_sgf::Field& ow_vof,
@@ -262,7 +263,7 @@ void make_target_velocity(
     for (int lev = 0; lev < ow_vof.repo().num_active_levels(); ++lev) {
         const auto& ow_vel_arrs = ow_velocity(lev).arrays();
         const auto& ow_vof_arrs = ow_vof(lev).const_arrays();
-        // Only gas cells modified; they read only liquid-cell targets
+        // Gas cells first; they read only liquid-cell targets
         amrex::ParallelFor(
             ow_vof(lev), amrex::IntVect(2), ow_velocity.num_comp(),
             [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k, int n) {
@@ -273,16 +274,35 @@ void make_target_velocity(
                 const auto v = ow_vel_arrs[nbx];
                 bool has_cand = false;
                 amrex::Real cand = 0.0_rt;
+                // Boundary (vof-weighted if mixed) velocity of a liquid cell
+                auto bdy_vel = [=](int kk) {
+                    const amrex::Real fv = f(i, j, kk);
+                    return (fv >= 1.0_rt - tol) ? v(i, j, kk, n)
+                                                : (fv * v(i, j, kk, n)) +
+                                                      ((1.0_rt - fv) * gvel[n]);
+                };
                 if (f.contains(i, j, k - 1) && f(i, j, k - 1) > tol) {
-                    cand = v(i, j, k - 1, n);
+                    cand = bdy_vel(k - 1);
                     has_cand = true;
                 } else if (f.contains(i, j, k - 2) && f(i, j, k - 2) > tol) {
-                    cand = 0.5_rt * v(i, j, k - 2, n);
+                    cand = 0.5_rt * bdy_vel(k - 2);
                     has_cand = true;
                 }
                 v(i, j, k, n) = (has_cand && std::abs(cand) > std::abs(gvel[n]))
                                     ? cand
                                     : gvel[n];
+            });
+        amrex::Gpu::streamSynchronize();
+        // Mixed cells, after gas cells (which read unmodified liquid targets)
+        amrex::ParallelFor(
+            ow_vof(lev), amrex::IntVect(2), ow_velocity.num_comp(),
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k, int n) {
+                const amrex::Real fv = ow_vof_arrs[nbx](i, j, k);
+                if (fv > tol && fv < 1.0_rt - tol) {
+                    const auto v = ow_vel_arrs[nbx];
+                    v(i, j, k, n) =
+                        (fv * v(i, j, k, n)) + ((1.0_rt - fv) * gvel[n]);
+                }
             });
     }
     amrex::Gpu::streamSynchronize();
@@ -388,12 +408,12 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int gas_cell_position(
     return (f(i, j, k - 2) > tol) ? 2 : 3;
 }
 
-// Independent check of gas-cell wave velocity at x-low for zero gas velocity
-// (wave velocity always wins): 1st gas cell = target of liquid cell below, 2nd
-// = half of target two cells below, others = 0. comp: cell-centered velocity
-// (ghosts at i = -1, ncomp components) or, with face = true, x-face velocity
-// (faces at i = 0). Returns max error, counts of 1st/2nd/other gas cells, max
-// candidate magnitude in 1st gas cells
+// Independent check of gas-cell velocity at x-low for zero gas velocity (wave
+// velocity always wins): 1st gas cell = boundary velocity of cell below
+// (target, times vof if mixed), 2nd = half of that two cells below, others = 0.
+// comp: cell-centered velocity (ghosts at i = -1, ncomp components) or, with
+// face = true, x-face velocity (faces at i = 0). Returns max error, counts of
+// 1st/2nd/other gas cells, max candidate magnitude in 1st gas cells
 std::array<amrex::Real, 5> gas_extension_check(
     kynema_sgf::Field& comp,
     kynema_sgf::Field& ow_vof,
@@ -429,11 +449,18 @@ std::array<amrex::Real, 5> gas_extension_check(
                     }
                     amrex::Real err = 0.0_rt;
                     amrex::Real cand_mag = 0.0_rt;
+                    // Boundary velocity of a liquid cell, zero gas velocity
+                    auto bdy_vel = [=](int kk, int n) {
+                        const amrex::Real fv = f(-1, j, kk);
+                        return (fv >= 1.0_rt - kynema_sgf::constants::VOF_TOL)
+                                   ? v(-1, j, kk, n)
+                                   : fv * v(-1, j, kk, n);
+                    };
                     for (int n = 0; n < ncomp; ++n) {
                         const amrex::Real expected =
                             (pos == 1)
-                                ? v(-1, j, k - 1, n)
-                                : ((pos == 2) ? 0.5_rt * v(-1, j, k - 2, n)
+                                ? bdy_vel(k - 1, n)
+                                : ((pos == 2) ? 0.5_rt * bdy_vel(k - 2, n)
                                               : 0.0_rt);
                         err = amrex::max(
                             err, std::abs(c(ic, j, k, n) - expected));
