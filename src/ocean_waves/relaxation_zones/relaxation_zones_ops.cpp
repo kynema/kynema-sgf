@@ -7,6 +7,7 @@
 #include "src/utilities/constants.H"
 #include "src/fvm/gradient.H"
 #include "src/core/field_ops.H"
+#include "AMReX_MultiFab.H"
 #include "AMReX_ParmParse.H"
 #include "AMReX_REAL.H"
 
@@ -38,6 +39,8 @@ void read_inputs(
     pp.query("relax_zone_length_y", wdata.zone_length_y);
 
     pp.query("current", wdata.current);
+
+    pp.query("disable_vof_term_in_outlet_zone", wdata.disable_outlet_vof_term);
 
     wdata.has_ramp = pp.contains("timeramp_period");
     if (wdata.has_ramp) {
@@ -159,6 +162,12 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
         terrain_drag_ptr = &sim.repo().get_int_field("terrain_drag");
     }
 
+    // Unmodified copy of vof (with the ghost cells filled after advection)
+    // for the neighbor checks in the outlet zone, so that the result does not
+    // depend on the order in which cells are updated. Kept until the stream
+    // is synchronized after the loop over levels.
+    amrex::Vector<amrex::MultiFab> vof_ref(nlevels);
+
     for (int lev = 0; lev < nlevels; ++lev) {
         const auto& dx = geom[lev].CellSizeArray();
         const auto& problo = geom[lev].ProbLoArray();
@@ -166,6 +175,10 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
         auto vel_arrs = velocity(lev).arrays();
         auto rho_arrs = density(lev).arrays();
         auto volfrac_arrs = vof(lev).arrays();
+        vof_ref[lev].define(
+            vof(lev).boxArray(), vof(lev).DistributionMap(), 1, 1);
+        amrex::MultiFab::Copy(vof_ref[lev], vof(lev), 0, 0, 1, 1);
+        const auto volfrac_ref_arrs = vof_ref[lev].const_arrays();
         const auto target_volfrac_arrs = ow_vof(lev).const_arrays();
         const auto target_vel_arrs = ow_vel(lev).const_arrays();
 
@@ -182,6 +195,7 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
         const amrex::Real zone_length_y = wdata.zone_length_y;
         const bool has_zone_y = zone_length_y > constants::EPS;
         const bool has_beach = wdata.has_beach;
+        const bool disable_outlet_vof_term = wdata.disable_outlet_vof_term;
 
         amrex::ParallelFor(
             velocity(lev), amrex::IntVect(0),
@@ -198,6 +212,7 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
                 auto vel = vel_arrs[nbx];
                 auto rho = rho_arrs[nbx];
                 auto volfrac = volfrac_arrs[nbx];
+                const auto volfrac_ref = volfrac_ref_arrs[nbx];
                 const auto target_volfrac = target_volfrac_arrs[nbx];
                 const auto target_vel = target_vel_arrs[nbx];
 
@@ -240,9 +255,10 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
                 bool outside_zones = Gamma + constants::EPS >= 1.0_rt;
 
                 if (!(outside_zones || in_or_near_terrain)) {
-                    // Check for in beach, needed for velocity forcing
-                    const bool in_beach =
-                        has_beach && x + beach_length >= probhi[0];
+                    // Check for in outlet zone, for nuances of vof modification
+                    const bool in_outlet_zone = x + beach_length >= probhi[0];
+                    // Check for in beach, for velocity forcing
+                    const bool in_beach = has_beach && in_outlet_zone;
 
                     // Target already harmonized: inlet/bulk with outlet profile
                     const utils::WaveVec target_profile{
@@ -256,7 +272,24 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
                         (new_vof > 1.0_rt - constants::VOF_TOL)
                             ? 1.0_rt
                             : (new_vof < constants::VOF_TOL ? 0.0_rt : new_vof);
-                    const amrex::Real dvf = new_vof - volfrac(i, j, k);
+                    // If liquid is added, ensure it is not added on top of gas
+                    // If liquid is removed, ensure it is not from under liquid
+                    // (This is to avoid the formation of bubbles - unstable)
+                    const auto gas_cell_above =
+                        volfrac_ref(i, j, k + 1) < constants::VOF_TOL;
+                    const auto cell_has_liq =
+                        volfrac_ref(i, j, k) >= constants::VOF_TOL;
+                    const auto liq_cell_below =
+                        volfrac_ref(i, j, k - 1) > 1.0_rt - constants::VOF_TOL;
+                    const auto cell_has_gas =
+                        volfrac_ref(i, j, k) <= 1.0_rt - constants::VOF_TOL;
+                    amrex::Real dvf = new_vof - volfrac(i, j, k);
+                    const auto allow_mod =
+                        (dvf > 0.0_rt) ? (liq_cell_below && cell_has_gas)
+                                       : (gas_cell_above && cell_has_liq);
+                    const auto prevent_mod =
+                        !allow_mod || disable_outlet_vof_term;
+                    dvf = (in_outlet_zone && prevent_mod) ? 0.0_rt : dvf;
                     volfrac(i, j, k) += rampf * dvf;
                     // Liquid velocity forced only where velocity is known
                     //  - in most of domain, that is where target vof is nonzero
@@ -281,7 +314,7 @@ void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata)
                         integrated_vel_liq +=
                             rampf * fvel_liq *
                             amrex::max<amrex::Real>(0.0_rt, dvf) *
-                            (target_profile[n] - vel(i, j, k, n));
+                            (target_profile[n] - vel_liq);
                         // Update overall velocity using momentum
                         vel(i, j, k, n) = ((rho1 * integrated_vel_liq) +
                                            (rho2 * (1.0_rt - volfrac(i, j, k)) *
