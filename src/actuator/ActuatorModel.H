@@ -64,6 +64,13 @@ public:
 
     virtual void communicate_model_data() = 0;
 
+    /* Keep the restart state that the post-advance load computation changes
+     *
+     *  Called before that computation, so a checkpoint holds the state a
+     *  restart starts its first step from.
+     */
+    virtual void stage_checkpoint() = 0;
+
     virtual void prepare_source_term_data() = 0;
 
     virtual void compute_source_term(
@@ -175,6 +182,11 @@ public:
     void communicate_model_data() override
     {
         ops::CommunicateModelDataOp<ActTrait, SrcTrait>()(m_data);
+    }
+
+    void stage_checkpoint() override
+    {
+        ops::stage_checkpoint<ActTrait>(m_data);
     }
 
     void prepare_source_term_data() override { m_src_op.setup_op(); }

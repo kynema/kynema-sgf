@@ -175,6 +175,13 @@ inline void write_checkpoint<TurbineFast>(
 
 // Note: inline is necessary here to avoid duplicate symbol errors
 template <>
+inline void stage_checkpoint<TurbineFast>(typename TurbineFast::DataType& data)
+{
+    external_stage_checkpoint<TurbineFast::DataType>(data);
+}
+
+// Note: inline is necessary here to avoid duplicate symbol errors
+template <>
 inline void determine_root_proc<TurbineFast>(
     typename TurbineFast::DataType& data, amrex::Vector<int>& act_proc_count)
 {

@@ -131,6 +131,13 @@ void determine_root_proc(
 template <typename T>
 void write_checkpoint(typename T::DataType& data, const std::string& chkname);
 
+/* Keep the restart data that the post-advance load computation changes
+ *
+ *  Called on every rank before that computation. Default: nothing.
+ */
+template <typename T>
+void stage_checkpoint(typename T::DataType& data);
+
 } // namespace kynema_sgf::actuator::ops
 
 #include "src/actuator/actuator_opsI.H"

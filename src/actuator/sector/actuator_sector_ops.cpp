@@ -214,19 +214,18 @@ vs::Vector blade_position(
     return center0 + translation_velocity * time + e_r * radius;
 }
 
-void update_midpoint_sample_points(ActuatorSector::DataType& data)
+void update_sample_points(
+    ActuatorSector::DataType& data, const amrex::Real time)
 {
     auto& meta = data.meta();
     auto& grid = data.grid();
-    const auto& time = data.sim().time();
-    // Velocity is sampled at the temporal midpoint, matching the actuator-line
-    // convention used elsewhere in the code. The resulting sampled velocity is
-    // then used by ComputeLoadsOp for this step.
-    const amrex::Real tmid = 0.5_rt * (time.current_time() + time.new_time());
-    const auto orientation = meta.body_motion->orientation(tmid);
+    // Velocity is sampled at the blade positions at the time of the fluid
+    // state (t^{n+1} after a fluid step). ComputeLoadsOp uses it with the
+    // kinematics prescribed for the coming step.
+    const auto orientation = meta.body_motion->orientation(time);
     const auto center =
-        meta.body_motion->position(tmid) + (orientation & meta.body_offset);
-    const auto azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tmid);
+        meta.body_motion->position(time) + (orientation & meta.body_offset);
+    const auto azimuth = meta.rotor_motion->azimuth(meta.rotor_index, time);
 
     const int nr = static_cast<int>(meta.radius.size());
     const int nvel = meta.num_blades * nr;
@@ -720,8 +719,8 @@ void InitDataOp<ActuatorSector, ActSrcSector>::operator()(
     for (int ip = 0; ip < nvel; ++ip) {
         grid.density[ip] = 1.0_rt;
     }
-    sector::update_midpoint_sample_points(data);
-    PrescribeModelMotionOp<ActuatorSector, ActSrcSector>()(data);
+    sector::update_sample_points(data, data.sim().time().current_time());
+    sector::prescribe_motion(data);
 }
 
 amrex::Vector<ActuatorRefinementGeometry>
@@ -747,11 +746,26 @@ ReferenceFrameOp<ActuatorSector, ActSrcSector>::operator()(
 void UpdatePosOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {
-    sector::update_midpoint_sample_points(data);
+    sector::update_sample_points(data, data.info().sample_time);
 }
 
+/* Prescribed motion for the coming step, and the loads with it
+ *
+ *  The loads depend on the prescribed kinematics, so they are recomputed from
+ *  the velocity sampled after the last fluid step.
+ */
 void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
+{
+    sector::prescribe_motion(data);
+    ComputeLoadsOp<ActuatorSector, ActSrcSector>()(data);
+}
+
+} // namespace kynema_sgf::actuator::ops
+
+namespace kynema_sgf::actuator::sector {
+
+void prescribe_motion(ActuatorSector::DataType& data)
 {
     auto& meta = data.meta();
     auto& grid = data.grid();
@@ -844,6 +858,10 @@ void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
         }
     }
 }
+
+} // namespace kynema_sgf::actuator::sector
+
+namespace kynema_sgf::actuator::ops {
 
 void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)

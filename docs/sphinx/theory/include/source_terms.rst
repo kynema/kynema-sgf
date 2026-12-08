@@ -54,11 +54,15 @@ The application of these forcing approaches is detailed :ref:`here <inputs_meso_
 Actuator Forcing
 ~~~~~~~~~~~~~~~~
 
-Calculating actuator forces relies on sampling the velocity field at actuator points
-at the beginning of each time step (*n*). Actuator-based models, i.e., actuator lines
+Calculating actuator forces relies on sampling the velocity field at actuator points.
+At the end of each fluid step, from *n* to *n+1*, the velocity at *n+1* is sampled at the
+actuator points at *n+1*, and the actuator forces are computed from it; before the first
+step, this is done at the initial time. Actuator-based models, i.e., actuator lines
 and actuator disks, rely on internal implementations (e.g., Joukowsky disk, actuator-line wing)
-or external turbine tools (OpenFAST) that use these sampled velocities to calculate forces 
-and the motion of actuator points.
+or external turbine tools (OpenFAST, Kynema-FMB) that use these sampled velocities to calculate forces
+and the motion of actuator points. At the beginning of the next step, models with prescribed
+motion (wings, actuator sectors, drones) set the motion for the step and recompute their forces
+with it, and external turbine tools advance the turbine to the end of the step.
 When the Godunov method is used, the motion of actuator points must be incorporated
 into the application of actuator forces. This is because the Godunov method discretizes source terms
 at the half time step (*n+1/2*). Therefore, the actuator force vectors are calculated using 
