@@ -122,9 +122,11 @@ struct UpdateTargetFieldsSecondaryOp<
         }
 
         relaxation_zones::update_target_vof(sim);
-        if constexpr (WaveTheoryTrait::
-                          interp_target_velocity_to_liquid_centroid) {
-            relaxation_zones::update_target_velocity(sim);
+        if constexpr (
+            WaveTheoryTrait::interp_target_velocity_to_liquid_centroid) {
+            if (sim.physics_manager().contains("MultiPhase")) {
+                relaxation_zones::update_target_velocity(sim);
+            }
         }
     }
 };

@@ -3,6 +3,7 @@
 #include "ks_test_utils/test_utils.H"
 #include "src/ocean_waves/utils/wave_utils_K.H"
 #include "src/ocean_waves/OceanWaves.H"
+#include "src/ocean_waves/relaxation_zones/W2AWaves.H"
 #include "src/ocean_waves/relaxation_zones/relaxation_zones_ops.H"
 #include "src/boundary_conditions/field_boundary_fill/OceanWavesBoundary.H"
 #include "src/utilities/constants.H"
@@ -461,6 +462,65 @@ void check_approx_liquid_centroid_z_velocity_in_place()
     }
 }
 
+void check_w2a_secondary_velocity(kynema_sgf::CFDSim& sim, bool multiphase)
+{
+    auto& repo = sim.repo();
+    auto& levelset = repo.declare_cc_field("ow_levelset", 1, 3);
+    auto& vof = repo.declare_cc_field("ow_vof", 1, 2);
+    auto& velocity = repo.declare_cc_field("ow_velocity", AMREX_SPACEDIM, 3);
+    const auto plo = sim.mesh().Geom(0).ProbLoArray();
+    const auto dx = sim.mesh().Geom(0).CellSizeArray();
+    const auto& phi_arr = levelset(0).arrays();
+    const auto& vel_arr = velocity(0).arrays();
+    amrex::ParallelFor(
+        velocity(0), amrex::IntVect(3),
+        [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+            const amrex::Real z = plo[2] + (k + 0.5_rt) * dx[2];
+            phi_arr[nbx](i, j, k) = 0.03125_rt - z;
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                vel_arr[nbx](i, j, k, n) = (n + 1) * z;
+            }
+        });
+    amrex::Gpu::streamSynchronize();
+    amrex::MultiFab original(
+        velocity(0).boxArray(), velocity(0).DistributionMap(), AMREX_SPACEDIM,
+        3);
+    amrex::MultiFab::Copy(original, velocity(0), 0, 0, AMREX_SPACEDIM, 3);
+    vof.setVal(-1.0_rt);
+
+    kynema_sgf::ocean_waves::W2AWaves::DataType data(sim, "test", 0);
+    data.meta().has_beach = false;
+    kynema_sgf::ocean_waves::ops::UpdateTargetFieldsSecondaryOp<
+        kynema_sgf::ocean_waves::W2AWaves>()(data);
+
+    const amrex::Real fraction = utils::field_probe(vof, 0, 0, 0, 8);
+    ASSERT_GT(fraction, 0.0_rt);
+    ASSERT_LT(fraction, 1.0_rt);
+    EXPECT_NEAR(utils::field_probe(vof, 0, 0, 0, 7), 1.0_rt, 1.0e-12_rt);
+    EXPECT_NEAR(utils::field_probe(vof, 0, 0, 0, 9), 0.0_rt, 1.0e-12_rt);
+    const amrex::Real z_center = plo[2] + 8.5_rt * dx[2];
+    const amrex::Real z_expected =
+        multiphase ? z_center - 0.5_rt * (1.0_rt - fraction) * dx[2] : z_center;
+    for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+        EXPECT_NEAR(
+            utils::field_probe(velocity, 0, 0, 0, 8, n), (n + 1) * z_expected,
+            1.0e-12_rt);
+        EXPECT_NEAR(
+            utils::field_probe(velocity, 0, 0, 0, 7, n),
+            (n + 1) * (plo[2] + 7.5_rt * dx[2]), 1.0e-12_rt);
+        EXPECT_NEAR(
+            utils::field_probe(velocity, 0, 0, 0, 9, n),
+            (n + 1) * (plo[2] + 9.5_rt * dx[2]), 1.0e-12_rt);
+    }
+    if (!multiphase) {
+        amrex::MultiFab::Subtract(
+            original, velocity(0), 0, 0, AMREX_SPACEDIM, 3);
+        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+            EXPECT_EQ(original.norm0(n, 3), 0.0_rt);
+        }
+    }
+}
+
 // Gas cell position in x-low ghost column (i = -1): 1 = first gas cell above
 // target liquid, 2 = second, 3 = other gas, 0 = liquid or undetermined (column
 // below not in box)
@@ -894,6 +954,25 @@ TEST_F(OceanWavesOpTest, set_inflow_sibling)
 TEST_F(OceanWavesOpTest, approx_liquid_centroid_z_velocity_in_place)
 {
     check_approx_liquid_centroid_z_velocity_in_place();
+}
+
+TEST_F(OceanWavesOpTest, w2a_secondary_preserves_single_phase_velocity)
+{
+    populate_parameters();
+    initialize_mesh();
+    ASSERT_FALSE(sim().physics_manager().contains("MultiPhase"));
+    ASSERT_FALSE(sim().repo().field_exists("vof"));
+    check_w2a_secondary_velocity(sim(), false);
+}
+
+TEST_F(OceanWavesOpTest, w2a_secondary_adjusts_multiphase_velocity)
+{
+    populate_parameters();
+    initialize_mesh();
+    sim().pde_manager().register_icns();
+    sim().physics_manager().create("MultiPhase", sim());
+    ASSERT_TRUE(sim().repo().field_exists("vof"));
+    check_w2a_secondary_velocity(sim(), true);
 }
 
 TEST_F(OceanWavesOpTest, boundary_fill_gas_extension)
