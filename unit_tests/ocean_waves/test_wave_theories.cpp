@@ -523,8 +523,8 @@ TEST_F(WaveTheoriesTest, StokesWaveLengthZeroMassTransport)
     const amrex::Real height = 0.3585_rt;
     const amrex::Real L0 =
         rz::stokes_wave_length(period, depth, height, order, g, tol, 40);
-    const amrex::Real L1 = rz::stokes_wave_length_zero_mass_transport(
-        period, depth, height, order, g, tol, 40);
+    const amrex::Real L1 = rz::stokes_wave_length(
+        period, depth, height, order, g, tol, 40, true, order);
     ASSERT_GT(L0, 0.0_rt);
     ASSERT_GT(L1, 0.0_rt);
     EXPECT_LT(L1, L0);
@@ -542,6 +542,40 @@ TEST_F(WaveTheoriesTest, StokesWaveLengthZeroMassTransport)
     const amrex::Real c0 =
         rz::stokes_wave_speed(order, L0, depth, height, g, 0.0_rt);
     EXPECT_NEAR(L0 / c0, period, period_tol);
+}
+
+TEST_F(WaveTheoriesTest, StokesWaveLengthCurrentOrder)
+{
+    // Lower-order dispersion relation (stokes_wavelength_order) with the
+    // return current of the wave order: residual uses each order as given
+    namespace rz = kynema_sgf::ocean_waves::relaxation_zones;
+    constexpr amrex::Real g = 9.81_rt;
+    constexpr amrex::Real tol = 1.0e-10_rt;
+    const amrex::Real period = 1.6_rt;
+    const amrex::Real depth = 4.0_rt;
+    const amrex::Real height = 0.3585_rt;
+    const amrex::Real period_tol = std::max<amrex::Real>(
+        1.0e-8_rt,
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e2_rt * period);
+    for (const int order_lambda : {1, 2, 5}) {
+        const amrex::Real L = rz::stokes_wave_length(
+            period, depth, height, order_lambda, g, tol, 40, true, 5);
+        ASSERT_GT(L, 0.0_rt);
+        const amrex::Real u1 =
+            rz::stokes_zero_mass_transport_current(5, L, depth, height, g);
+        const amrex::Real c =
+            rz::stokes_wave_speed(order_lambda, L, depth, height, g, u1);
+        EXPECT_NEAR(L / c, period, period_tol);
+    }
+    // Shallow water from the deep-water first guess (kd about 0.4)
+    const amrex::Real L_shallow =
+        rz::stokes_wave_length(8.0_rt, 2.0_rt, 0.1_rt, 5, g, tol, 40, true, 5);
+    ASSERT_GT(L_shallow, 0.0_rt);
+    const amrex::Real u1_shallow =
+        rz::stokes_zero_mass_transport_current(5, L_shallow, 2.0_rt, 0.1_rt, g);
+    const amrex::Real c_shallow =
+        rz::stokes_wave_speed(5, L_shallow, 2.0_rt, 0.1_rt, g, u1_shallow);
+    EXPECT_NEAR(L_shallow / c_shallow, 8.0_rt, 8.0_rt * period_tol / period);
 }
 
 } // namespace kynema_sgf_tests

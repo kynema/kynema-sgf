@@ -182,13 +182,15 @@ The following input arguments are only valid for the StokesWave wave type:
 
    Specifies the order of the dispersion relation used to calculate the wave length. By default,
    this is equal to the ``order`` of the waves. Practically, the minimum value is 1, and the
-   maximum is 5.
+   maximum is 5. With ``zero_mass_transport``, the return current in the dispersion relation
+   always has the ``order`` of the waves, as the current applied in the simulation.
 
 .. input_param:: OceanWaves.label.stokes_wavelength_tolerance
 
    **type:** Real, optional, default = 1e-10
 
-   Convergence tolerance of the iterative process to calculate the wave length.
+   Convergence tolerance of the iterative process to calculate the wave length, applied to the
+   residual of the dispersion relation in angular frequency (rad/s).
 
 .. input_param:: OceanWaves.label.stokes_wavelength_iter_max
 

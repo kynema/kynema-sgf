@@ -68,14 +68,11 @@ struct ReadInputsOp<StokesWaves>
             int itmax_lambda = 40;
             pp.query("stokes_wavelength_tolerance", tol_lambda);
             pp.query("stokes_wavelength_iter_max", itmax_lambda);
-            wdata.wave_length =
-                wdata.zero_mass_transport
-                    ? relaxation_zones::stokes_wave_length_zero_mass_transport(
-                          wave_period, wdata.water_depth, wdata.wave_height,
-                          order_lambda, wdata.g, tol_lambda, itmax_lambda)
-                    : relaxation_zones::stokes_wave_length(
-                          wave_period, wdata.water_depth, wdata.wave_height,
-                          order_lambda, wdata.g, tol_lambda, itmax_lambda);
+            // Return current (if any) of the wave order, as applied below
+            wdata.wave_length = relaxation_zones::stokes_wave_length(
+                wave_period, wdata.water_depth, wdata.wave_height, order_lambda,
+                wdata.g, tol_lambda, itmax_lambda, wdata.zero_mass_transport,
+                wdata.order);
             // Abort if wave length is negative
             if (wdata.wave_length < 0.0_rt) {
                 if (wdata.wave_length == -1) {

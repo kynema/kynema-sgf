@@ -25,131 +25,6 @@ using namespace amrex::literals;
 
 namespace kynema_sgf::ocean_waves::relaxation_zones {
 
-// Compute wavelength as a function of wave period, water depth, and g
-AMREX_FORCE_INLINE amrex::Real stokes_wave_length(
-    const amrex::Real T,
-    const amrex::Real d,
-    const amrex::Real H,
-    const int order,
-    const amrex::Real g,
-    const amrex::Real tol,
-    const int iter_max)
-{
-    // Calculate constants and derivatives that do not change with iteration
-    const amrex::Real omega = 2.0_rt * std::numbers::pi_v<amrex::Real> / T;
-    const amrex::Real depsdk = H / 2.0_rt;
-
-    // Begin Newton-Raphson iterations
-    int iter = 0;
-    // First guess is first-order
-    amrex::Real k = (omega * omega) / g;
-    // Cannot skip loop
-    amrex::Real f = tol + 1.0_rt;
-    while (std::abs(f) > tol && iter < iter_max) {
-        // Calculate current constants
-
-        // Exponential definition of S = sech(2kd)
-        const amrex::Real S = 2.0_rt * std::exp(2.0_rt * k * d) /
-                              (std::exp(4.0_rt * k * d) + 1.0_rt);
-        const amrex::Real C = 1.0_rt - S;
-        const amrex::Real eps = k * H / 2.0_rt;
-        const amrex::Real C0 = std::sqrt(std::tanh(k * d));
-        const amrex::Real C2 =
-            C0 * (2.0_rt + (7.0_rt * S * S)) / (4.0_rt * C * C);
-        const amrex::Real numterm_C4 =
-            (4.0_rt + (32.0_rt * S) - (116.0_rt * utils::powi(S, 2)) -
-             (400.0_rt * utils::powi(S, 3)) - (71.0_rt * utils::powi(S, 4)) +
-             (146.0_rt * utils::powi(S, 5)));
-        const amrex::Real C4 = C0 * numterm_C4 / (32.0_rt * utils::powi(C, 5));
-        // Calculate pure derivates
-        const amrex::Real dSdk = -2.0_rt * d * std::sinh(2.0_rt * k * d) /
-                                 utils::powi(std::cosh(2.0_rt * k * d), 2);
-        const amrex::Real dCdk = -dSdk;
-        const amrex::Real dC0dk =
-            d / (2.0_rt * C0 * utils::powi(std::cosh(k * d), 2));
-        // Calculate derivatives with products
-        const amrex::Real dC2dk =
-            ((4.0_rt * utils::powi(C, 2) *
-              ((dC0dk * (2.0_rt + (7.0_rt * utils::powi(S, 2)))) +
-               (C0 * 14.0_rt * S * dSdk))) -
-             (C0 * (2.0_rt + (7.0_rt * utils::powi(S, 2))) * 8.0_rt * C *
-              dCdk)) /
-            (16.0_rt * utils::powi(C, 4));
-        const amrex::Real dC4dk =
-            ((32.0_rt * utils::powi(C, 5) *
-              ((dC0dk * numterm_C4) +
-               (C0 * ((32.0_rt * dSdk) - (232.0_rt * S * dSdk) -
-                      (1200.0_rt * utils::powi(S, 2) * dSdk) -
-                      (284.0_rt * utils::powi(S, 3) * dSdk) +
-                      (730.0_rt * utils::powi(S, 4)))))) -
-             (C0 * numterm_C4 * 160.0_rt * utils::powi(C, 4) * dCdk)) /
-            (1024.0_rt * utils::powi(C, 10));
-
-        // Calculate derivative for loop convergence
-        amrex::Real dfdk =
-            (g * utils::powi(C0, 2)) + (g * k * 2.0_rt * C0 * dC0dk);
-        // Add additional terms depending on order
-        if (order >= 2) {
-            dfdk +=
-                (g * ((2.0_rt * C0 * utils::powi(eps, 2) * C2) +
-                      (utils::powi(eps, 4) * utils::powi(C2, 2)))) +
-                (g * k *
-                 ((2.0_rt * dC0dk * utils::powi(eps, 2) * C2) +
-                  (2.0_rt * C0 *
-                   ((2.0_rt * eps * depsdk * C2) +
-                    (utils::powi(eps, 2) * dC2dk))) +
-                  (4.0_rt * utils::powi(eps, 3) * utils::powi(C2, 2) * depsdk) +
-                  (utils::powi(eps, 4) * 2.0_rt * C2 * dC2dk)));
-        }
-        if (order >= 4) {
-            dfdk +=
-                (g * ((2.0_rt * utils::powi(eps, 4) * C0 * C4) +
-                      (2.0_rt * utils::powi(eps, 6) * C2 * C4) +
-                      (utils::powi(eps, 8) * utils::powi(C4, 2)))) +
-                (g * k *
-                 ((8.0_rt * utils::powi(eps, 3) * depsdk * C0 * C4) +
-                  (2.0_rt * utils::powi(eps, 4) *
-                   ((C0 * dC4dk) + (C4 * dC0dk))) +
-                  (12.0_rt * utils::powi(eps, 5) * depsdk * C2 * C4) +
-                  (2.0_rt * utils::powi(eps, 6) *
-                   ((C2 * dC4dk) + (C4 * dC2dk))) +
-                  (8.0_rt * utils::powi(eps, 7) * depsdk * utils::powi(C4, 2)) +
-                  (utils::powi(eps, 8) * 2.0_rt * C4 * dC4dk)));
-        }
-        k = k - (f / dfdk);
-
-        iter += 1;
-        f = g * k * utils::powi(C0, 2);
-        // Add additional terms depending on order
-        if (order >= 2) {
-            f += g * k *
-                 ((2.0_rt * C0 * utils::powi(eps, 2) * C2) +
-                  (utils::powi(eps, 4) * utils::powi(C2, 2)));
-        }
-        if (order >= 4) {
-            f += g * k *
-                 ((2.0_rt * utils::powi(eps, 4) * C0 * C4) +
-                  (2.0_rt * utils::powi(eps, 6) * C2 * C4) +
-                  (utils::powi(eps, 8) * utils::powi(C4, 2)));
-        }
-        // Subtract omega^2 to measure convergence
-        f -= omega * omega;
-    }
-
-    if (k < tol) {
-        // Return negative wavelength if faulty result
-        return -1;
-    }
-    if (std::isnan(k)) {
-        return -2;
-    }
-    if (iter == iter_max) {
-        return -3;
-    }
-    // Return wavelength calculated from wavenumber
-    return 2.0_rt * std::numbers::pi_v<amrex::Real> / k;
-}
-
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void stokes_coefficients(
     int stokes_order,
     amrex::Real wavenumber,
@@ -349,33 +224,41 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real stokes_wave_speed(
     return mean_current + (ubar * std::sqrt(g / k));
 }
 
-// Wavelength for given period, no mass transport (Fenton 1990 Eq. (11)): secant
-// iterations on k c(k) - omega = 0 from zero-current wavelength. Negative on
-// failure (as stokes_wave_length)
-AMREX_FORCE_INLINE amrex::Real stokes_wave_length_zero_mass_transport(
+// Wavelength from wave period, water depth, and wave height: secant
+// iterations on the dispersion relation k c(k) - omega = 0, with c from
+// stokes_wave_speed (Fenton 1990 Eq. (1), (7)). order sets the terms of the
+// wave speed. Zero mean Eulerian current by default; with zero_mass_transport,
+// the current is the return current u1(k) of order current_order (Eq. (11)).
+// Starts from the deep-water linear wavenumber omega^2/g; iter_max < 0 returns
+// this first guess. Negative on failure: -1 wavenumber too small, -2 not a
+// number, -3 maximum iterations reached
+AMREX_FORCE_INLINE amrex::Real stokes_wave_length(
     const amrex::Real T,
     const amrex::Real d,
     const amrex::Real H,
     const int order,
     const amrex::Real g,
     const amrex::Real tol,
-    const int iter_max)
+    const int iter_max,
+    const bool zero_mass_transport = false,
+    const int current_order = 5)
 {
-    const amrex::Real lambda0 =
-        stokes_wave_length(T, d, H, order, g, tol, iter_max);
-    if (lambda0 < 0.0_rt) {
-        return lambda0;
-    }
-    const amrex::Real omega = 2.0_rt * std::numbers::pi_v<amrex::Real> / T;
     const amrex::Real twopi = 2.0_rt * std::numbers::pi_v<amrex::Real>;
+    const amrex::Real omega = twopi / T;
     auto f = [&](const amrex::Real k) {
         const amrex::Real L = twopi / k;
         const amrex::Real u1 =
-            stokes_zero_mass_transport_current(order, L, d, H, g);
+            zero_mass_transport
+                ? stokes_zero_mass_transport_current(current_order, L, d, H, g)
+                : 0.0_rt;
         return (k * stokes_wave_speed(order, L, d, H, g, u1)) - omega;
     };
-    amrex::Real k0 = twopi / lambda0;
-    amrex::Real k1 = 1.001_rt * k0;
+    // First guess: deep-water linear dispersion relation
+    amrex::Real k1 = omega * omega / g;
+    if (iter_max < 0) {
+        return twopi / k1;
+    }
+    amrex::Real k0 = 1.001_rt * k1;
     amrex::Real f0 = f(k0);
     amrex::Real f1 = f(k1);
     int iter = 0;
@@ -386,7 +269,11 @@ AMREX_FORCE_INLINE amrex::Real stokes_wave_length_zero_mass_transport(
             std::numeric_limits<amrex::Real>::epsilon() * omega) {
             break;
         }
-        const amrex::Real k2 = k1 - (f1 * (k1 - k0) / (f1 - f0));
+        amrex::Real k2 = k1 - (f1 * (k1 - k0) / (f1 - f0));
+        // Keep the wavenumber positive
+        if (!(k2 > 0.0_rt)) {
+            k2 = 0.5_rt * k1;
+        }
         k0 = k1;
         f0 = f1;
         k1 = k2;
