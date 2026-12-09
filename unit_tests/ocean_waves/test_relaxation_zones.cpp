@@ -475,7 +475,7 @@ void check_w2a_secondary_velocity(kynema_sgf::CFDSim& sim, bool multiphase)
     amrex::ParallelFor(
         velocity(0), amrex::IntVect(3),
         [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
-            const amrex::Real z = plo[2] + (k + 0.5_rt) * dx[2];
+            const amrex::Real z = plo[2] + ((k + 0.5_rt) * dx[2]);
             phi_arr[nbx](i, j, k) = 0.03125_rt - z;
             for (int n = 0; n < AMREX_SPACEDIM; ++n) {
                 vel_arr[nbx](i, j, k, n) = (n + 1) * z;
@@ -498,9 +498,10 @@ void check_w2a_secondary_velocity(kynema_sgf::CFDSim& sim, bool multiphase)
     ASSERT_LT(fraction, 1.0_rt);
     EXPECT_NEAR(utils::field_probe(vof, 0, 0, 0, 7), 1.0_rt, 1.0e-12_rt);
     EXPECT_NEAR(utils::field_probe(vof, 0, 0, 0, 9), 0.0_rt, 1.0e-12_rt);
-    const amrex::Real z_center = plo[2] + 8.5_rt * dx[2];
+    const amrex::Real z_center = plo[2] + (8.5_rt * dx[2]);
     const amrex::Real z_expected =
-        multiphase ? z_center - 0.5_rt * (1.0_rt - fraction) * dx[2] : z_center;
+        multiphase ? z_center - (0.5_rt * (1.0_rt - fraction) * dx[2])
+                   : z_center;
     for (int n = 0; n < AMREX_SPACEDIM; ++n) {
         EXPECT_NEAR(
             utils::field_probe(velocity, 0, 0, 0, 8, n), (n + 1) * z_expected,
