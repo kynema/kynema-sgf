@@ -99,6 +99,10 @@ struct ActuatorSectorData
     vs::Tensor midpoint_orientation{vs::Tensor::identity()};
     VecList blade_velocity;
 
+    // Rotor azimuth and body orientation at the velocity sample time
+    amrex::Real sample_azimuth{0.0_rt};
+    vs::Tensor sample_orientation{vs::Tensor::identity()};
+
     // Prescribed blade bases at swept force-projection points
     amrex::Vector<SectorProjectionBasis> projection_basis;
 

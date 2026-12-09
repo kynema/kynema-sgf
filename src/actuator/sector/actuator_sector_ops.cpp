@@ -214,19 +214,21 @@ vs::Vector blade_position(
     return center0 + translation_velocity * time + e_r * radius;
 }
 
-void update_midpoint_sample_points(ActuatorSector::DataType& data)
+void update_sample_points(
+    ActuatorSector::DataType& data, const amrex::Real time)
 {
     auto& meta = data.meta();
     auto& grid = data.grid();
-    const auto& time = data.sim().time();
-    // Velocity is sampled at the temporal midpoint, matching the actuator-line
-    // convention used elsewhere in the code. The resulting sampled velocity is
-    // then used by ComputeLoadsOp for this step.
-    const amrex::Real tmid = 0.5_rt * (time.current_time() + time.new_time());
-    const auto orientation = meta.body_motion->orientation(tmid);
+    // Velocity is sampled at the blade positions at the time of the fluid
+    // state, so the sample point and the sampled velocity are at the same time.
+    // ComputeLoadsOp uses it with the kinematics prescribed for the coming
+    // step.
+    const auto orientation = meta.body_motion->orientation(time);
     const auto center =
-        meta.body_motion->position(tmid) + (orientation & meta.body_offset);
-    const auto azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tmid);
+        meta.body_motion->position(time) + (orientation & meta.body_offset);
+    const auto azimuth = meta.rotor_motion->azimuth(meta.rotor_index, time);
+    meta.sample_azimuth = azimuth;
+    meta.sample_orientation = orientation;
 
     const int nr = static_cast<int>(meta.radius.size());
     const int nvel = meta.num_blades * nr;
@@ -720,7 +722,7 @@ void InitDataOp<ActuatorSector, ActSrcSector>::operator()(
     for (int ip = 0; ip < nvel; ++ip) {
         grid.density[ip] = 1.0_rt;
     }
-    sector::update_midpoint_sample_points(data);
+    sector::update_sample_points(data, data.sim().time().current_time());
     PrescribeModelMotionOp<ActuatorSector, ActSrcSector>()(data);
 }
 
@@ -747,7 +749,7 @@ ReferenceFrameOp<ActuatorSector, ActSrcSector>::operator()(
 void UpdatePosOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {
-    sector::update_midpoint_sample_points(data);
+    sector::update_sample_points(data, data.sim().time().current_time());
 }
 
 void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
@@ -862,6 +864,14 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     // force here is per unit span [m^3/s^2] in kinematic units and is converted
     // to section force later by multiplying by dr.
     const amrex::Real spin_sign = (meta.omega >= 0.0_rt) ? 1.0_rt : -1.0_rt;
+    // Rotor-averaged sampled velocity. The deviation from it (the induced
+    // swirl) turns with the blades between the sample and the load evaluation;
+    // the average (the freestream) stays fixed in the inertial frame.
+    vs::Vector u_mean = vs::Vector::zero();
+    for (int ip = 0; ip < nvel; ++ip) {
+        u_mean = u_mean + grid.vel[ip];
+    }
+    u_mean /= static_cast<amrex::Real>(nvel);
     for (int ib = 0; ib < meta.num_blades; ++ib) {
         const amrex::Real phase = ::kynema_sgf::utils::two_pi() *
                                   static_cast<amrex::Real>(ib) /
@@ -874,7 +884,19 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
             sector::blade_basis(
                 meta.azimuth + phase, meta.midpoint_orientation, e_r, e_theta,
                 e_normal);
-            const auto rel_wind = grid.vel[ip] - meta.blade_velocity[ip];
+            // Carry the velocity deviation from the blade frame at the sample
+            // time to the blade frame at the load evaluation
+            vs::Vector s_r;
+            vs::Vector s_theta;
+            vs::Vector s_normal;
+            sector::blade_basis(
+                meta.sample_azimuth + phase, meta.sample_orientation, s_r,
+                s_theta, s_normal);
+            const auto u_dev = grid.vel[ip] - u_mean;
+            const auto u_blade = u_mean + (e_r * (u_dev & s_r)) +
+                                 (e_theta * (u_dev & s_theta)) +
+                                 (e_normal * (u_dev & s_normal));
+            const auto rel_wind = u_blade - meta.blade_velocity[ip];
             const amrex::Real vtheta = rel_wind & e_theta;
             const amrex::Real vnormal = rel_wind & e_normal;
             const auto vplane = e_theta * vtheta + e_normal * vnormal;
