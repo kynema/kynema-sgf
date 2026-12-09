@@ -5,13 +5,21 @@ Section: Ocean Waves
 
 This section is for setting up wave forcing and relaxation zones.
 
-For ``W2AWaves`` in multiphase simulations, the target velocity (``ow_velocity``) is the liquid velocity.
-The W2AWaves velocities are reconstructed at cell centers, so in partially filled cells the wave velocity
+In multiphase simulations, the target velocity (``ow_velocity``) is the liquid velocity.
+Calculating the target velocity in cells that are partially liquid (as well as the initial velocity) requires additional treatment to
+be accurate, and the approach differs depending on the wave type.
+
+For ``LinearWaves`` and ``StokesWaves``, the analytical solution is used for this. In cells near the free surface, the free-surface
+elevation ``eta`` is known at each cell's horizontal position, so the wave kinematics are evaluated at
+the midpoint of the liquid column under a locally
+horizontal surface. This is the cell center for full cells and never lies above the free surface, so the
+kinematics are not extrapolated above the surface.
+
+For ``W2AWaves``, where there is no analytical solution, the velocities are first reconstructed at cell centers. In partially filled cells the wave velocity
 is evaluated at the approximate vertical position of the liquid centroid, ``z_bottom + 0.5 * vof * dz``,
 by interpolating between the cell-centered values of the current cell and the cell below. This centroid
 never lies above the cell center, so the result is always an interpolation and reduces the overestimate of
-evaluating wave kinematics at cell centers above the free surface. The same treatment is used for the
-initial velocity field.
+evaluating wave kinematics at cell centers above the free surface. 
 
 .. input_param:: OceanWaves.label
 
