@@ -312,6 +312,8 @@ The following input arguments are only valid for the W2AWaves wave type:
    two executions of each remaining method. A later candidate must improve
    timing by at least 10% to replace the current best. FFT plans and selection
    are reused until the local node footprint or accounted local storage changes.
+   NWT elevation reserves the velocity reconstruction's larger scratch
+   requirement too, so both can reuse the same plan on an unchanged footprint.
    Initial per-level setup and regridding can therefore trigger recalibration.
    Selection diagnostics report method, footprint, scratch estimate and timing.
    Use a forced method when reproducible transform ordering is required.

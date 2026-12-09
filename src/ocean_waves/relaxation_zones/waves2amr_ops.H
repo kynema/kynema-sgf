@@ -338,9 +338,15 @@ void stream_wave_elevation(
                     scale);
             } else {
                 try {
+                    // Match velocity's reservation so the shared FFT plan
+                    // remains valid when alternating elevation and velocity.
+                    const auto samples_count = xs.size() * ys.size();
                     auto samples = wdata.nwt_reconstruction->evaluate(
                         rate ? wdata.r_mFST : wdata.r_mFS, true, true, xs, ys,
-                        wdata.reconstruction_reserved_bytes);
+                        wdata.reconstruction_reserved_bytes +
+                            3 * samples_count * sizeof(amrex::Real) +
+                            wdata.nwt_reconstruction->velocity_scratch_bytes(
+                                samples_count));
                     for (auto& sample : samples) sample *= scale;
                     amrex::Gpu::copy(
                         amrex::Gpu::hostToDevice, samples.begin(),

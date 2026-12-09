@@ -191,6 +191,71 @@ TEST_F(OceanWavesW2ATest, modes_io_nwt)
     test_modes_distribution(false, true);
 }
 
+TEST_F(OceanWavesW2ATest, nwt_reuses_plan_for_elevation_and_velocity)
+{
+    const amrex::Box box(amrex::IntVect(0), amrex::IntVect(3, 3, 3));
+    amrex::BoxArray boxes(box);
+    boxes.maxSize(2);
+    const amrex::DistributionMapping mapping(boxes);
+    const amrex::GpuArray<amrex::Real, AMREX_SPACEDIM> plo{0., 0., -1.},
+        dx{.5, .5, .25};
+
+    for (const auto interpolation :
+         {interp_to_mfab::Interpolation::linear,
+          interp_to_mfab::Interpolation::cubic}) {
+        kynema_sgf::ocean_waves::W2AWavesData data;
+        data.is_ocean = false;
+        data.n0_sp = 17;
+        data.n1_sp = 9;
+        data.dx0 = data.dx1 = .5;
+        data.dimL = 1.;
+        data.interpolation = interpolation;
+        data.hvec = {1., .5, 0., -.5, -1., -1.5, -2.};
+        data.indvec = {0, 1, 2, 3, 4, 5, 6};
+        data.r_rmodes.initialize(
+            ModesMetadata{{9, 5, 1}, {1., 10., 8., 4., 1., 9.81, 1., 1.}},
+            false);
+        data.r_mFS.assign(45, .01);
+        data.r_mX.assign(45, .02);
+        data.r_mY.assign(45, .03);
+        data.r_mZ.assign(45, .04);
+        data.r_mAdd.assign(5, .005);
+        data.r_mFST = data.r_mFS;
+        data.r_mXt = data.r_mX;
+        data.r_mYt = data.r_mY;
+        data.r_mZt = data.r_mZ;
+        data.r_mAddT = data.r_mAdd;
+        data.nwt_reconstruction =
+            std::make_unique<modes_hosgrid::NwtReconstruction>(5, 9, 9, 17);
+        amrex::MultiFab eta(boxes, mapping, 1, 3);
+        amrex::MultiFab vel(boxes, mapping, 3, 3);
+        amrex::MultiFab eta_reference(boxes, mapping, 1, 3);
+        amrex::MultiFab vel_reference(boxes, mapping, 3, 3);
+        const bool has_local_boxes = amrex::MFIter(eta).isValid();
+
+        for (const bool rate : {false, true}) {
+            stream_wave_elevation(data, {&eta}, {plo}, {dx}, rate);
+            stream_wave_velocity(data, {&vel}, {plo}, {dx}, data.indvec, rate);
+            amrex::MultiFab::Copy(eta_reference, eta, 0, 0, 1, 3);
+            amrex::MultiFab::Copy(vel_reference, vel, 0, 0, 3, 3);
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                stream_wave_elevation(data, {&eta}, {plo}, {dx}, rate);
+                stream_wave_velocity(
+                    data, {&vel}, {plo}, {dx}, data.indvec, rate);
+            }
+            EXPECT_EQ(
+                data.nwt_reconstruction->stats().selections,
+                has_local_boxes ? 1 : 0);
+            amrex::MultiFab::Subtract(eta, eta_reference, 0, 0, 1, 3);
+            amrex::MultiFab::Subtract(vel, vel_reference, 0, 0, 3, 3);
+            EXPECT_NEAR(eta.norm0(0, 3), 0., 1.e-12);
+            for (int n = 0; n < 3; ++n) {
+                EXPECT_NEAR(vel.norm0(n, 3), 0., 1.e-12);
+            }
+        }
+    }
+}
+
 class OceanWavesW2ACurrentTest : public OceanWavesW2ATest
 {
 protected:
