@@ -157,6 +157,10 @@ struct ActuatorSectorData
     // Gaussian evaluation mode: direct or table
     std::string gaussian_type{"direct"};
 
+    // Carry the deviation of the sampled velocity from the rotor average
+    // from the blade frame at the sample time to the load-evaluation frame
+    bool swirl_correction{false};
+
     // Maximum interpolation error for the Gaussian exp(-r^2) table [-]
     amrex::Real gaussian_table_error{1.0e-4_rt};
 

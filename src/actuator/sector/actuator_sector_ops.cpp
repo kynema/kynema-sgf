@@ -580,6 +580,7 @@ void ReadInputsOp<ActuatorSector, ActSrcSector>::operator()(
     pp.query("swept_quadrature", meta.swept_quadrature);
     pp.query("gaussian_type", meta.gaussian_type);
     pp.query("gaussian_table_error", meta.gaussian_table_error);
+    pp.query("swirl_correction", meta.swirl_correction);
 
     sector::require_midpoint(meta.radial_quadrature, "radial_quadrature");
     sector::require_midpoint(meta.swept_quadrature, "swept_quadrature");
@@ -864,14 +865,17 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     // force here is per unit span [m^3/s^2] in kinematic units and is converted
     // to section force later by multiplying by dr.
     const amrex::Real spin_sign = (meta.omega >= 0.0_rt) ? 1.0_rt : -1.0_rt;
-    // Rotor-averaged sampled velocity. The deviation from it (the induced
-    // swirl) turns with the blades between the sample and the load evaluation;
-    // the average (the freestream) stays fixed in the inertial frame.
+    // Rotor-averaged sampled velocity, for the swirl correction. The deviation
+    // from it (the induced swirl) turns with the blades between the sample and
+    // the load evaluation; the average (the freestream) stays fixed in the
+    // inertial frame.
     vs::Vector u_mean = vs::Vector::zero();
-    for (int ip = 0; ip < nvel; ++ip) {
-        u_mean = u_mean + grid.vel[ip];
+    if (meta.swirl_correction) {
+        for (int ip = 0; ip < nvel; ++ip) {
+            u_mean = u_mean + grid.vel[ip];
+        }
+        u_mean /= static_cast<amrex::Real>(nvel);
     }
-    u_mean /= static_cast<amrex::Real>(nvel);
     for (int ib = 0; ib < meta.num_blades; ++ib) {
         const amrex::Real phase = ::kynema_sgf::utils::two_pi() *
                                   static_cast<amrex::Real>(ib) /
@@ -884,18 +888,21 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
             sector::blade_basis(
                 meta.azimuth + phase, meta.midpoint_orientation, e_r, e_theta,
                 e_normal);
-            // Carry the velocity deviation from the blade frame at the sample
-            // time to the blade frame at the load evaluation
-            vs::Vector s_r;
-            vs::Vector s_theta;
-            vs::Vector s_normal;
-            sector::blade_basis(
-                meta.sample_azimuth + phase, meta.sample_orientation, s_r,
-                s_theta, s_normal);
-            const auto u_dev = grid.vel[ip] - u_mean;
-            const auto u_blade = u_mean + (e_r * (u_dev & s_r)) +
-                                 (e_theta * (u_dev & s_theta)) +
-                                 (e_normal * (u_dev & s_normal));
+            auto u_blade = grid.vel[ip];
+            if (meta.swirl_correction) {
+                // Carry the velocity deviation from the blade frame at the
+                // sample time to the blade frame at the load evaluation
+                vs::Vector s_r;
+                vs::Vector s_theta;
+                vs::Vector s_normal;
+                sector::blade_basis(
+                    meta.sample_azimuth + phase, meta.sample_orientation, s_r,
+                    s_theta, s_normal);
+                const auto u_dev = grid.vel[ip] - u_mean;
+                u_blade = u_mean + (e_r * (u_dev & s_r)) +
+                          (e_theta * (u_dev & s_theta)) +
+                          (e_normal * (u_dev & s_normal));
+            }
             const auto rel_wind = u_blade - meta.blade_velocity[ip];
             const amrex::Real vtheta = rel_wind & e_theta;
             const amrex::Real vnormal = rel_wind & e_normal;

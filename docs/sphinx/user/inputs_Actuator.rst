@@ -634,6 +634,19 @@ Example for ``ActuatorSector``::
    intervals from the linear interpolation error bound over
    ``0 <= x <= support_radius_over_epsilon^2``.
 
+.. input_param:: Actuator.ActuatorSector.swirl_correction
+
+   **type:** Boolean, optional, default = ``false``
+
+   The velocity is sampled at the blade positions at the start of the time
+   step, while the loads are evaluated with the blade at the middle of the
+   step. When ``true``, the deviation of the sampled velocity from its average
+   over the rotor (the induced swirl, which turns with the blades) is carried
+   from the blade frame at the sample time to the blade frame at the middle of
+   the step; the rotor average (the freestream) is left unchanged. This reduces
+   the time-step error of the loads in axial and hover-like inflow. Also
+   available for ``Drone`` rotors.
+
 .. input_param:: Actuator.ActuatorSector.output_interval
 
    **type:** int, optional, default = 1
