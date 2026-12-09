@@ -12,6 +12,7 @@
 
 #include <fstream>
 #include <limits>
+#include <memory>
 
 #include "AMReX_REAL.H"
 
@@ -19,6 +20,28 @@ using namespace amrex::literals;
 
 namespace kynema_sgf_tests {
 namespace {
+
+void write_airfoil_file(const std::string& fname)
+{
+    std::ofstream os(fname);
+    os << "! OpenFAST-style test polar\n";
+    os << "        5   NumAlf\n";
+    os << "! Alpha Cl Cd Cm\n";
+    os << "! deg   -  -  -\n";
+    os << " -180.0  0.0 0.04 0.0\n";
+    os << "  -10.0 -0.5 0.02 0.0\n";
+    os << "    0.0  0.0 0.01 0.0\n";
+    os << "   10.0  0.5 0.02 0.0\n";
+    os << "  180.0  0.0 0.04 0.0\n";
+}
+
+void remove_file(const std::string& fname)
+{
+    std::ifstream f(fname);
+    if (f.good()) {
+        remove(fname.c_str());
+    }
+}
 
 class ActuatorSectorTest : public MeshTest
 {
@@ -102,30 +125,137 @@ protected:
             "rotor_normal", amrex::Vector<amrex::Real>{1.0_rt, 0.0_rt, 0.0_rt});
     }
 
+    using SectorModel = ::kynema_sgf::actuator::ActModel<
+        ::kynema_sgf::actuator::ActuatorSector,
+        ::kynema_sgf::actuator::ActSrcSector>;
+
+    // Sector advanced into a time step with a large rotation per step: the
+    // velocity is sampled at the start of the step and the motion of the step
+    // is prescribed, as in Actuator::pre_advance_work
+    std::unique_ptr<SectorModel> stepped_sector(
+        const amrex::Real omega,
+        const amrex::Vector<amrex::Real>& body_angular_velocity,
+        const bool swirl_correction)
+    {
+        namespace act = ::kynema_sgf::actuator;
+        write_airfoil_file(m_afname);
+        initialize_domain();
+        populate_actuator_inputs();
+        {
+            amrex::ParmParse pp("Actuator.ActuatorSector");
+            pp.remove("omega");
+            pp.add("omega", omega);
+            pp.add(
+                "swirl_correction",
+                std::string(swirl_correction ? "true" : "false"));
+            amrex::ParmParse pp_r("Actuator.R1");
+            pp_r.addarr("angular_velocity", body_angular_velocity);
+        }
+        auto sector = std::make_unique<SectorModel>(sim(), "R1", 0);
+        sector->read_inputs(
+            act::utils::ActParser("Actuator.ActuatorSector", "Actuator.R1"));
+        sector->init_actuator_source();
+
+        sim().time().delta_t() = 1.0e-3_rt;
+        sim().time().advance_time();
+        ::kynema_sgf::actuator::VecList pos(sector->grid().vel_pos.size());
+        auto pos_slice = ::kynema_sgf::utils::slice(pos, 0);
+        sector->update_positions(pos_slice);
+        sector->prescribe_model_motion();
+        return sector;
+    }
+
+    // Set the sampled velocities and compute the loads
+    static void compute_loads_with_velocity(
+        SectorModel& sector, ::kynema_sgf::actuator::VecList vel)
+    {
+        ::kynema_sgf::actuator::RealList density(vel.size(), 1.0_rt);
+        const auto vel_slice = ::kynema_sgf::utils::slice(vel, 0);
+        const auto density_slice = ::kynema_sgf::utils::slice(density, 0);
+        sector.update_fields(vel_slice, density_slice);
+        sector.compute_loads();
+    }
+
+    // Check the swirl correction with a nonzero sample-to-midpoint rotation:
+    // uniform inflow is unchanged, and a zero-mean tangential deviation in the
+    // blade frame at the sample time ends up tangential in the blade frame
+    // at the load evaluation (or stays as sampled without the correction)
+    void check_swirl_correction(
+        const amrex::Real omega,
+        const amrex::Vector<amrex::Real>& body_angular_velocity,
+        const bool swirl_correction)
+    {
+        namespace act = ::kynema_sgf::actuator;
+        namespace vs = ::kynema_sgf::vs;
+        auto sector =
+            stepped_sector(omega, body_angular_velocity, swirl_correction);
+        const auto& meta = sector->meta();
+        ASSERT_EQ(meta.swirl_correction, swirl_correction);
+
+        const auto& time = sim().time();
+        const auto t0 = time.current_time();
+        const auto tmid = t0 + (0.5_rt * act::sector::timestep_width(sim()));
+        const auto az0 = meta.rotor_motion->azimuth(meta.rotor_index, t0);
+        const auto azmid = meta.rotor_motion->azimuth(meta.rotor_index, tmid);
+        const auto orient0 = meta.body_motion->orientation(t0);
+        const auto orientmid = meta.body_motion->orientation(tmid);
+        // The blades turn by a large angle between the sample and the load
+        // evaluation
+        EXPECT_GT(std::abs(azmid - az0), 1.0_rt);
+
+        const int nr = static_cast<int>(meta.radius.size());
+        const int nvel = meta.num_blades * nr;
+        const vs::Vector u_inf{3.0_rt, -2.0_rt, 1.5_rt};
+        constexpr amrex::Real swirl = 4.0_rt;
+        constexpr amrex::Real tol = 1.0e-9_rt;
+
+        for (const bool with_swirl : {false, true}) {
+            act::VecList vel(nvel);
+            act::VecList expected_vel(nvel);
+            for (int ib = 0; ib < meta.num_blades; ++ib) {
+                const auto phase = ::kynema_sgf::utils::two_pi() *
+                                   static_cast<amrex::Real>(ib) /
+                                   static_cast<amrex::Real>(meta.num_blades);
+                vs::Vector s_r, s_theta, s_normal;
+                act::sector::blade_basis(
+                    az0 + phase, orient0, s_r, s_theta, s_normal);
+                vs::Vector e_r, e_theta, e_normal;
+                act::sector::blade_basis(
+                    azmid + phase, orientmid, e_r, e_theta, e_normal);
+                const amrex::Real a = with_swirl ? swirl : 0.0_rt;
+                for (int ir = 0; ir < nr; ++ir) {
+                    const int ip = (ib * nr) + ir;
+                    vel[ip] = u_inf + (s_theta * a);
+                    expected_vel[ip] =
+                        swirl_correction ? u_inf + (e_theta * a) : vel[ip];
+                }
+            }
+            compute_loads_with_velocity(*sector, vel);
+
+            for (int ib = 0; ib < meta.num_blades; ++ib) {
+                const auto phase = ::kynema_sgf::utils::two_pi() *
+                                   static_cast<amrex::Real>(ib) /
+                                   static_cast<amrex::Real>(meta.num_blades);
+                vs::Vector e_r, e_theta, e_normal;
+                act::sector::blade_basis(
+                    azmid + phase, orientmid, e_r, e_theta, e_normal);
+                for (int ir = 0; ir < nr; ++ir) {
+                    const int ip = (ib * nr) + ir;
+                    const auto rel = expected_vel[ip] - meta.blade_velocity[ip];
+                    EXPECT_NEAR(meta.vel_rel[ip].x(), rel & e_theta, tol)
+                        << "blade " << ib << " station " << ir << " swirl "
+                        << with_swirl;
+                    EXPECT_NEAR(meta.vel_rel[ip].y(), rel & e_normal, tol)
+                        << "blade " << ib << " station " << ir << " swirl "
+                        << with_swirl;
+                }
+            }
+        }
+        remove_file(m_afname);
+    }
+
     const std::string m_afname = "sector_airfoil.txt";
 };
-
-void write_airfoil_file(const std::string& fname)
-{
-    std::ofstream os(fname);
-    os << "! OpenFAST-style test polar\n";
-    os << "        5   NumAlf\n";
-    os << "! Alpha Cl Cd Cm\n";
-    os << "! deg   -  -  -\n";
-    os << " -180.0  0.0 0.04 0.0\n";
-    os << "  -10.0 -0.5 0.02 0.0\n";
-    os << "    0.0  0.0 0.01 0.0\n";
-    os << "   10.0  0.5 0.02 0.0\n";
-    os << "  180.0  0.0 0.04 0.0\n";
-}
-
-void remove_file(const std::string& fname)
-{
-    std::ifstream f(fname);
-    if (f.good()) {
-        remove(fname.c_str());
-    }
-}
 
 class ActPhysicsTest : public ::kynema_sgf::actuator::Actuator
 {
@@ -307,6 +437,77 @@ TEST_F(ActuatorSectorTest, prescribed_motion_prepares_load_kinematics)
         EXPECT_NEAR(meta.integrated_force[n], force[n], tol);
     }
     remove_file(m_afname);
+}
+
+TEST_F(ActuatorSectorTest, sampling_records_start_of_step_pose)
+{
+    namespace act = kynema_sgf::actuator;
+    auto sector = stepped_sector(
+        2500.0_rt, amrex::Vector<amrex::Real>{0.0_rt, 300.0_rt, -200.0_rt},
+        false);
+    const auto& meta = sector->meta();
+    const auto& grid = sector->grid();
+    const auto t0 = sim().time().current_time();
+    const auto az0 = meta.rotor_motion->azimuth(meta.rotor_index, t0);
+    const auto orient0 = meta.body_motion->orientation(t0);
+    constexpr auto tol = kynema_sgf::constants::TIGHT_TOL;
+
+    // The sample pose is the pose at the start of the step, not the
+    // load-evaluation pose at the middle of the step
+    EXPECT_NEAR(meta.sample_azimuth, az0, tol);
+    EXPECT_GT(std::abs(meta.azimuth - meta.sample_azimuth), 1.0_rt);
+    amrex::Real orientation_change = 0.0_rt;
+    for (int n = 0; n < 9; ++n) {
+        EXPECT_NEAR(meta.sample_orientation[n], orient0[n], tol);
+        orientation_change = amrex::max(
+            orientation_change,
+            std::abs(meta.midpoint_orientation[n] - orient0[n]));
+    }
+    EXPECT_GT(orientation_change, 0.01_rt);
+
+    const auto center =
+        meta.body_motion->position(t0) + (orient0 & meta.body_offset);
+    const int nr = static_cast<int>(meta.radius.size());
+    ASSERT_EQ(grid.vel_pos.size(), meta.num_blades * nr);
+    for (int ib = 0; ib < meta.num_blades; ++ib) {
+        const auto phase = kynema_sgf::utils::two_pi() *
+                           static_cast<amrex::Real>(ib) / meta.num_blades;
+        kynema_sgf::vs::Vector e_r, e_theta, e_normal;
+        act::sector::blade_basis(az0 + phase, orient0, e_r, e_theta, e_normal);
+        for (int ir = 0; ir < nr; ++ir) {
+            const auto position = center + e_r * meta.radius[ir];
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                EXPECT_NEAR(grid.vel_pos[(ib * nr) + ir][n], position[n], tol);
+            }
+        }
+    }
+    remove_file(m_afname);
+}
+
+TEST_F(ActuatorSectorTest, swirl_correction_off_uses_sampled_velocity)
+{
+    check_swirl_correction(
+        2500.0_rt, amrex::Vector<amrex::Real>{0.0_rt, 300.0_rt, -200.0_rt},
+        false);
+}
+
+TEST_F(ActuatorSectorTest, swirl_correction_positive_rotation)
+{
+    check_swirl_correction(
+        2500.0_rt, amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, 0.0_rt}, true);
+}
+
+TEST_F(ActuatorSectorTest, swirl_correction_negative_rotation)
+{
+    check_swirl_correction(
+        -2500.0_rt, amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, 0.0_rt}, true);
+}
+
+TEST_F(ActuatorSectorTest, swirl_correction_with_body_rotation)
+{
+    check_swirl_correction(
+        2500.0_rt, amrex::Vector<amrex::Real>{0.0_rt, 300.0_rt, -200.0_rt},
+        true);
 }
 
 TEST_F(ActuatorSectorRefinementTest, asymmetric_actuator_refinement)
