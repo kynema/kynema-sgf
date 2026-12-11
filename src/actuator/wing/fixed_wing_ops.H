@@ -268,6 +268,13 @@ inline void write_checkpoint<FixedWing>(
     wing::write_checkpoint<FixedWing>(data, chkname);
 }
 
+// Note: inline is necessary here to avoid duplicate symbol errors
+template <>
+inline void stage_checkpoint<FixedWing>(typename FixedWing::DataType& data)
+{
+    wing::stage_checkpoint<FixedWing>(data);
+}
+
 } // namespace kynema_sgf::actuator::ops
 
 #endif /* FIXED_WING_OPS_H */

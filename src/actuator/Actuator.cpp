@@ -121,15 +121,20 @@ void Actuator::post_init_actions()
         vel(lev).FillBoundary(m_sim.mesh().Geom()[lev].periodicity());
     }
 
+    // Source term for the initial iterations. The fluid changes before the
+    // first step (initial projection and iterations), so the first
+    // pre_advance_work samples it again.
     setup_particle_container();
-    update_actuator_and_container_positions();
+    update_actuator_and_container_positions(m_sim.time().current_time());
     sample_fields();
     update_actuator_data_from_particles();
-    prescribe_actuator_motion();
     compute_actuator_loads();
+    prescribe_actuator_motion();
+    predict_actuator_loads();
     communicate_actuator_data();
     accumulate_actuator_source_terms_for_fluid();
     prepare_outputs();
+    m_loads_current = false;
 }
 
 void Actuator::post_regrid_actions()
@@ -158,22 +163,40 @@ void Actuator::post_regrid_actions()
     setup_particle_container();
 }
 
+/* Work before the fluid step from t^n to t^{n+1}
+ *
+ *  The loads at t^n are from post_advance_work (on the first step, computed
+ *  here). Prescribed motion is set for the step, and the loads for the step
+ *  are predicted: actuators with prescribed motion compute them with that
+ *  motion (PredictLoadsOp). Models with solved motion advance to t^{n+1}.
+ *  Positions and forces then go to the source term for the fluid step.
+ */
 void Actuator::pre_advance_work()
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::pre_advance_work");
 
-    m_container->reset_container();
-    update_actuator_and_container_positions();
-    sample_fields();
-    update_actuator_data_from_particles();
+    if (!m_loads_current) {
+        m_container->reset_container();
+        update_actuator_and_container_positions(m_sim.time().current_time());
+        sample_fields();
+        update_actuator_data_from_particles();
+        compute_actuator_loads();
+    }
+    m_loads_current = false;
+
     prescribe_actuator_motion();
-    compute_actuator_loads();
+    predict_actuator_loads();
     advance_actuator_models();
     communicate_actuator_data();
     accumulate_actuator_source_terms_for_fluid();
     communicate_turbine_io();
 }
 
+/* Work after the fluid step from t^n to t^{n+1}
+ *
+ *  Writes the outputs of the step, then samples the fluid at t^{n+1}, at the
+ *  actuator positions at t^{n+1}, and computes the loads from it.
+ */
 void Actuator::post_advance_work()
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::post_advance_work");
@@ -184,6 +207,19 @@ void Actuator::post_advance_work()
             ac->write_outputs();
         }
     }
+
+    // A checkpoint written after this step holds the restart state from before
+    // the load computation, which a restart repeats in its first step
+    for (auto& ac : m_actuators) {
+        ac->stage_checkpoint();
+    }
+
+    m_container->reset_container();
+    update_actuator_and_container_positions(m_sim.time().new_time());
+    sample_fields();
+    update_actuator_data_from_particles();
+    compute_actuator_loads();
+    m_loads_current = true;
 }
 
 void Actuator::communicate_turbine_io()
@@ -254,16 +290,22 @@ void Actuator::setup_particle_container()
 
 /* Update actuator-node positions.
  *
- *  This physics-level method asks each relevant ActuatorModel to update its
- *  position vectors, then updates the sampling container positions.
+ *  This physics-level method records the time of the fluid to be sampled
+ *  (ActInfo::sample_time) for every actuator, asks each relevant
+ *  ActuatorModel to update its position vectors, then updates the sampling
+ *  container positions.
  *
  *  See Actuator::update_actuator_and_container_positions
  */
-void Actuator::update_actuator_and_container_positions()
+void Actuator::update_actuator_and_container_positions(
+    const amrex::Real sample_time)
 {
     BL_PROFILE(
         "kynema-sgf::actuator::Actuator::update_actuator_and_container_"
         "positions");
+    for (auto& ac : m_actuators) {
+        ac->info().sample_time = sample_time;
+    }
     auto& pinfo = m_container->m_data;
     for (int i = 0, ic = 0; i < pinfo.num_objects; ++i) {
         const auto ig = pinfo.global_id[i];
@@ -328,6 +370,16 @@ void Actuator::compute_actuator_loads()
     for (auto& ac : m_actuators) {
         if (ac->info().actuator_in_proc) {
             ac->compute_loads();
+        }
+    }
+}
+
+void Actuator::predict_actuator_loads()
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::predict_actuator_loads");
+    for (auto& ac : m_actuators) {
+        if (ac->info().actuator_in_proc) {
+            ac->predict_loads();
         }
     }
 }

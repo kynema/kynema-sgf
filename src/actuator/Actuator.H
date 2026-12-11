@@ -76,7 +76,7 @@ protected:
 private:
     void setup_particle_container();
 
-    void update_actuator_and_container_positions();
+    void update_actuator_and_container_positions(amrex::Real sample_time);
 
     void sample_fields();
 
@@ -85,6 +85,8 @@ private:
     void prescribe_actuator_motion();
 
     void compute_actuator_loads();
+
+    void predict_actuator_loads();
 
     void advance_actuator_models();
 
@@ -101,6 +103,12 @@ private:
     std::vector<std::unique_ptr<ActuatorModel>> m_actuators;
 
     std::unique_ptr<ActuatorContainer> m_container;
+
+    // The loads are from the current fluid state: set by post_advance_work.
+    // Unset at initialization and restart (the initial projection and
+    // iterations change the fluid after post_init_actions), so the first
+    // pre_advance_work samples the fluid and computes the loads.
+    bool m_loads_current{false};
 };
 
 } // namespace actuator

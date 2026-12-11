@@ -69,30 +69,66 @@ ComponentView make_component_view(typename T::DataType& data)
     return view;
 }
 
+/* Keep the FLLC restart state of a wing before the post-advance update
+ *  (ops::stage_checkpoint)
+ *
+ *  The post-advance sampling updates the FLLC with the fluid at t^{n+1}; a
+ *  restart repeats that in its first step, so the checkpoint holds the state
+ *  from before it. Wing root only.
+ */
+template <typename T>
+void stage_checkpoint(typename T::DataType& data)
+{
+    auto& wdata = data.meta();
+    if (!data.info().is_root_proc) {
+        return;
+    }
+    wdata.chk_staged = true;
+    if (!wdata.fllc || !wdata.fllc->initialized) {
+        wdata.chk_fllc.reset();
+        return;
+    }
+    wdata.chk_fllc = std::make_unique<FLLCData>(*(wdata.fllc));
+    const auto& view = wdata.component_view;
+    wdata.chk_vel_rel.assign(view.vel_rel.begin(), view.vel_rel.end());
+    wdata.chk_force.assign(view.force.begin(), view.force.end());
+}
+
 /* Write the FLLC state of a wing into a checkpoint
  *
  *  FLLC state, plus relative velocity and force at the actuator points
- *  (inputs to the next lift). Wing root only; nothing before the FLLC starts.
+ *  (inputs to the next lift): as staged before the post-advance update
+ *  (stage_checkpoint), or the current state before the first step. Wing root
+ *  only; nothing before the FLLC starts.
  */
 template <typename T>
 void write_checkpoint(typename T::DataType& data, const std::string& chkname)
 {
     auto& wdata = data.meta();
-    if (!data.info().is_root_proc || !wdata.fllc || !wdata.fllc->initialized) {
+    const auto* fllc =
+        wdata.chk_staged ? wdata.chk_fllc.get() : wdata.fllc.get();
+    if (!data.info().is_root_proc || (fllc == nullptr) || !fllc->initialized) {
         return;
     }
 
     auto os = restart::create_file(
         chkname, data.info().label, data.sim().time().new_time());
-    fllc_write_state(os, *(wdata.fllc));
-    restart::write_list(os, "relative_velocity", wdata.component_view.vel_rel);
-    restart::write_list(os, "force", wdata.component_view.force);
+    fllc_write_state(os, *fllc);
+    if (wdata.chk_staged) {
+        restart::write_list(os, "relative_velocity", wdata.chk_vel_rel);
+        restart::write_list(os, "force", wdata.chk_force);
+    } else {
+        restart::write_list(
+            os, "relative_velocity", wdata.component_view.vel_rel);
+        restart::write_list(os, "force", wdata.component_view.force);
+    }
     restart::close_file(os, chkname, data.info().label);
 }
 
 /* Read the FLLC state of a wing from the restart checkpoint
  *
- *  Read on every process that computes the wing forces.
+ *  Read on every process that computes the wing forces. The state is applied
+ *  at the next FLLC update (apply_restart_state).
  *
  *  Returns False, with nothing changed, when there is no state for this wing
  *  and time, or it is for other points, positions or FLLC inputs
@@ -118,13 +154,35 @@ bool read_checkpoint(typename T::DataType& data, const std::string& chkname)
         return false;
     }
 
-    *(wdata.fllc) = fllc;
-    auto& view = wdata.component_view;
-    for (int i = 0; i < static_cast<int>(npts); ++i) {
-        view.vel_rel[i] = vel_rel[i];
-        view.force[i] = force[i];
-    }
+    wdata.rst_fllc = std::make_unique<FLLCData>(fllc);
+    wdata.rst_vel_rel = std::move(vel_rel);
+    wdata.rst_force = std::move(force);
     return true;
+}
+
+/* Apply the FLLC state read from the restart checkpoint, if any
+ *
+ *  Right before the first FLLC update after a restart: the load computations
+ *  between the read and this update (with and without the prescribed motion)
+ *  recompute the relative velocity and force from the sampled velocity before
+ *  its correction.
+ */
+template <typename T>
+void apply_restart_state(typename T::DataType& data)
+{
+    auto& wdata = data.meta();
+    if (!wdata.rst_fllc) {
+        return;
+    }
+    *(wdata.fllc) = *(wdata.rst_fllc);
+    auto& view = wdata.component_view;
+    for (int i = 0; i < static_cast<int>(wdata.rst_vel_rel.size()); ++i) {
+        view.vel_rel[i] = wdata.rst_vel_rel[i];
+        view.force[i] = wdata.rst_force[i];
+    }
+    wdata.rst_fllc.reset();
+    wdata.rst_vel_rel.clear();
+    wdata.rst_force.clear();
 }
 
 } // namespace wing
@@ -142,6 +200,7 @@ struct UseDefaultOp
     static constexpr bool update_fields = true;
     static constexpr bool prescribe_motion = true;
     static constexpr bool compute_loads = true;
+    static constexpr bool predict_loads = true;
     static constexpr bool advance_model = true;
     static constexpr bool process_outputs = true;
 };
@@ -176,6 +235,7 @@ struct UpdateFieldsOp<
     {
         auto& meta = data.meta();
         if (meta.fllc) {
+            actuator::wing::apply_restart_state<ActTrait>(data);
             FLLCOp()(meta.component_view, *(meta.fllc));
         }
     }
@@ -344,9 +404,10 @@ struct ComputeLoadsOp<
                     io.restart_file(), data.info().label, time.current_time());
             }
 
+            // Time of the sampled fluid: t^{n+1} after a fluid step
             const bool due =
                 !(wdata.fllc->initialized) &&
-                (time.current_time() > wdata.fllc->fllc_start_time);
+                (data.info().sample_time > wdata.fllc->fllc_start_time);
             const bool waits = due && restart_call && !has_state;
             const bool started = due && !waits;
             if (started) {
@@ -389,6 +450,23 @@ struct ComputeLoadsOp<
             }
         }
         wdata.at_first_force_call = false;
+    }
+};
+
+/* Loads for the coming step: computed with its prescribed motion (actuator
+ *  velocity and pitch) from the velocity sampled after the last fluid step
+ */
+template <typename ActTrait>
+struct PredictLoadsOp<
+    ActTrait,
+    ActSrcLine,
+    typename std::enable_if_t<
+        std::is_base_of_v<WingType, ActTrait> &&
+        UseDefaultOp<ActTrait, ActSrcLine>::predict_loads>>
+{
+    void operator()(typename ActTrait::DataType& data)
+    {
+        ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
     }
 };
 

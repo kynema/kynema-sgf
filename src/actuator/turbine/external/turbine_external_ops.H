@@ -283,13 +283,60 @@ void external_write_solver_checkpoint(datatype& data)
     tdata.ext_ptr->write_turbine_checkpoint(tdata.ext_data.tid_local);
 }
 
+/* Fluid velocity last sent to the external solver at the velocity points of
+ *  a blade (same first point as the blade views, make_component_views).
+ *  Turbine root only.
+ */
+template <typename datatype>
+VecList blade_fluid_velocity(const datatype& data, const int ib)
+{
+    const auto& tdata = data.meta();
+    const auto& uvel = tdata.ext_data.fluid_velocity(0);
+    const auto& vvel = tdata.ext_data.fluid_velocity(1);
+    const auto& wvel = tdata.ext_data.fluid_velocity(2);
+    VecList fluid_vel(tdata.num_vel_pts_blade);
+    const int start_vel = (ib * tdata.num_vel_pts_blade) + 1;
+    for (int i = 0; i < tdata.num_vel_pts_blade; ++i) {
+        fluid_vel[i][0] = uvel[start_vel + i];
+        fluid_vel[i][1] = vvel[start_vel + i];
+        fluid_vel[i][2] = wvel[start_vel + i];
+    }
+    return fluid_vel;
+}
+
+/* Keep the FLLC restart state of an external turbine before the
+ *  post-advance load computation (ops::stage_checkpoint)
+ *
+ *  That computation updates the FLLC and sends the fluid velocity at t^{n+1}
+ *  to the solver; a restart repeats it in its first step, so the checkpoint
+ *  holds the state from before it. Turbine root only.
+ */
+template <typename datatype>
+void external_stage_checkpoint(datatype& data)
+{
+    auto& tdata = data.meta();
+    if (!data.info().is_root_proc) {
+        return;
+    }
+    tdata.chk_staged = true;
+    tdata.chk_fllc = tdata.fllc;
+    tdata.chk_fluid_vel.clear();
+    if (tdata.fllc.empty() || !tdata.fllc.front().initialized) {
+        return;
+    }
+    for (int ib = 0; ib < tdata.num_blades; ++ib) {
+        tdata.chk_fluid_vel.emplace_back(blade_fluid_velocity(data, ib));
+    }
+}
+
 /* Restart data of an external turbine, with each CFD checkpoint
  *  (ops::write_checkpoint of TurbineFast and TurbineKynemaFMB)
  *
  *  External solver checkpoint; once the FLLC has started, per blade its
  *  state, the fluid velocity last sent to the external solver and the forces
- *  the solver returned for it (the pair the next FLLC update uses). Turbine
- *  root only.
+ *  the solver returned for it (the pair the next FLLC update uses): as staged
+ *  before the post-advance load computation (external_stage_checkpoint), or
+ *  the current state before the first step. Turbine root only.
  */
 template <typename datatype>
 void external_write_checkpoint(datatype& data, const std::string& chkname)
@@ -297,8 +344,9 @@ void external_write_checkpoint(datatype& data, const std::string& chkname)
     external_write_solver_checkpoint(data);
 
     auto& tdata = data.meta();
-    if (!data.info().is_root_proc || tdata.fllc.empty() ||
-        !tdata.fllc.front().initialized) {
+    const auto& fllc = tdata.chk_staged ? tdata.chk_fllc : tdata.fllc;
+    if (!data.info().is_root_proc || fllc.empty() ||
+        !fllc.front().initialized) {
         return;
     }
 
@@ -306,20 +354,12 @@ void external_write_checkpoint(datatype& data, const std::string& chkname)
         chkname, data.info().label, data.sim().time().new_time());
     restart::write_value(os, "num_blades", tdata.num_blades);
 
-    const auto& uvel = tdata.ext_data.fluid_velocity(0);
-    const auto& vvel = tdata.ext_data.fluid_velocity(1);
-    const auto& wvel = tdata.ext_data.fluid_velocity(2);
-    VecList fluid_vel(tdata.num_vel_pts_blade);
     for (int ib = 0; ib < tdata.num_blades; ++ib) {
-        fllc_write_state(os, tdata.fllc[ib]);
-        // Same first point as the blade views (make_component_views)
-        const int start_vel = (ib * tdata.num_vel_pts_blade) + 1;
-        for (int i = 0; i < tdata.num_vel_pts_blade; ++i) {
-            fluid_vel[i][0] = uvel[start_vel + i];
-            fluid_vel[i][1] = vvel[start_vel + i];
-            fluid_vel[i][2] = wvel[start_vel + i];
-        }
-        restart::write_list(os, "fluid_velocity", fluid_vel);
+        fllc_write_state(os, fllc[ib]);
+        restart::write_list(
+            os, "fluid_velocity",
+            tdata.chk_staged ? tdata.chk_fluid_vel[ib]
+                             : blade_fluid_velocity(data, ib));
         restart::write_list(os, "force", tdata.blades[ib].force);
     }
     restart::close_file(os, chkname, data.info().label);
@@ -397,6 +437,20 @@ void advance_external_turbine(datatype& data)
     // Advance external solver by specified number of sub-steps
     ext_step<datatype>(data);
 }
+
+/* Predict the loads at t^{n+1} before the external solver advances
+ *
+ *  Nothing yet: the solver advances with the loads computed from the fluid at
+ *  t^n (ComputeLoadsOp, in post_advance_work).
+ */
+template <typename SolverTurbine, typename SolverData, typename SrcTrait>
+struct PredictLoadsOp<TurbineFromExtSolver<SolverTurbine, SolverData>, SrcTrait>
+{
+    void operator()(
+        typename TurbineFromExtSolver<SolverTurbine, SolverData>::DataType&
+        /*data*/)
+    {}
+};
 
 template <typename SolverTurbine, typename SolverData, typename SrcTrait>
 struct CommunicateModelDataOp<

@@ -138,6 +138,13 @@ void write_checkpoint<TurbineKynemaFMB>(
 }
 
 template <>
+void stage_checkpoint<TurbineKynemaFMB>(
+    typename TurbineKynemaFMB::DataType& data)
+{
+    external_stage_checkpoint<TurbineKynemaFMB::DataType>(data);
+}
+
+template <>
 void determine_root_proc<TurbineKynemaFMB>(
     typename TurbineKynemaFMB::DataType& data,
     amrex::Vector<int>& act_proc_count)
