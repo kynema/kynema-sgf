@@ -99,6 +99,10 @@ struct ActuatorSectorData
     vs::Tensor midpoint_orientation{vs::Tensor::identity()};
     VecList blade_velocity;
 
+    // Rotor azimuth and body orientation at the velocity sample time
+    amrex::Real sample_azimuth{0.0_rt};
+    vs::Tensor sample_orientation{vs::Tensor::identity()};
+
     // Prescribed blade bases at swept force-projection points
     amrex::Vector<SectorProjectionBasis> projection_basis;
 
@@ -152,6 +156,10 @@ struct ActuatorSectorData
 
     // Gaussian evaluation mode: direct or table
     std::string gaussian_type{"direct"};
+
+    // Carry the deviation of the sampled velocity from the rotor average
+    // from the blade frame at the sample time to the load-evaluation frame
+    bool swirl_correction{false};
 
     // Maximum interpolation error for the Gaussian exp(-r^2) table [-]
     amrex::Real gaussian_table_error{1.0e-4_rt};
