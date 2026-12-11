@@ -120,6 +120,25 @@ evaluating wave kinematics at cell centers above the free surface.
 
 The following input arguments are only valid for the LinearWaves and StokesWave wave types:
 
+.. input_param:: OceanWaves.label.zero_mass_transport
+
+   **type:** Boolean, optional, default = true
+
+   For LinearWaves and StokesWaves. Wave kinematics for zero mean Eulerian current
+   (Stokes' first approximation to the wave speed) carry a net mass transport in the
+   direction of propagation, so wave generation adds water to the domain; in a numerical
+   tank this water has to leave through the outlet or accumulate, which raises the mean
+   water level ahead of the numerical beach and induces a return current that the target
+   wave theory does not include. By default, a uniform return current is added that
+   cancels the mass transport (no depth-averaged mass transport, Stokes' second
+   approximation; Fenton 1990, equations 1, 2, 7, and 10), as in a closed physical wave flume.
+   The current is applied to the fluid velocity and to the wave speed, so for a specified
+   ``wave_period`` the wavelength is computed accordingly, and it is reported in the
+   output; the numerical beach still relaxes to still water. Set to false to use the
+   kinematics for zero mean Eulerian current instead. Comparisons with theory or
+   experiments should use the same definition. Only applies to multiphase simulations;
+   when waves are represented as moving terrain (single phase), it is always off.
+
 .. input_param:: OceanWaves.label.wave_length
 
    **type:** Real, mandatory
@@ -177,13 +196,15 @@ The following input arguments are only valid for the StokesWave wave type:
 
    Specifies the order of the dispersion relation used to calculate the wave length. By default,
    this is equal to the ``order`` of the waves. Practically, the minimum value is 1, and the
-   maximum is 5.
+   maximum is 5. With ``zero_mass_transport``, the return current in the dispersion relation
+   always has the ``order`` of the waves, as the current applied in the simulation.
 
 .. input_param:: OceanWaves.label.stokes_wavelength_tolerance
 
    **type:** Real, optional, default = 1e-10
 
-   Convergence tolerance of the iterative process to calculate the wave length.
+   Convergence tolerance of the iterative process to calculate the wave length, applied to the
+   residual of the dispersion relation in angular frequency (rad/s).
 
 .. input_param:: OceanWaves.label.stokes_wavelength_iter_max
 

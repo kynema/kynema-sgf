@@ -30,6 +30,7 @@ OceanWaves.Wave1.type = LinearWaves
 OceanWaves.Wave1.wave_height=1.0
 OceanWaves.Wave1.wave_length=50.0
 OceanWaves.Wave1.water_depth=25.0
+OceanWaves.Wave1.zero_mass_transport=false
 OceanWaves.Wave1.relax_zone_gen_length=5.0
 OceanWaves.Wave1.numerical_beach_length=5.0
 OceanWaves.Wave1.numerical_beach_length_factor=2.0

@@ -14,6 +14,12 @@ struct StokesWavesData : public RelaxZonesBaseData
     amrex::Real wave_length{1.0_rt};
     amrex::Real wave_phase_offset{0.0_rt};
     int order{2};
+    // Cancel wave mass transport with a uniform return current (default;
+    // Fenton's u2-bar = 0); mean_current: resulting Eulerian mean current
+    // (Fenton's u1-bar) applied to wave kinematics. If false: kinematics for
+    // zero Eulerian mean current
+    bool zero_mass_transport{true};
+    amrex::Real mean_current{0.0_rt};
 };
 
 struct StokesWaves : public RelaxZonesType
