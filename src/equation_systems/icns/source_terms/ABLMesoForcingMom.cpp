@@ -41,8 +41,10 @@ ABLMesoForcingMom::~ABLMesoForcingMom() = default;
 void ABLMesoForcingMom::mean_velocity_init(const ABLMesoscaleInput& ncfile)
 {
     const int num_meso_ht = ncfile.nheights();
-    m_error_meso_avg_U.resize(num_meso_ht);
-    m_error_meso_avg_V.resize(num_meso_ht);
+    // Zero until the first update in ABL::pre_advance_work: the initial
+    // iterations apply this source term before that
+    m_error_meso_avg_U.resize(num_meso_ht, 0.0_rt);
+    m_error_meso_avg_V.resize(num_meso_ht, 0.0_rt);
     m_meso_u_vals.resize(num_meso_ht);
     m_meso_v_vals.resize(num_meso_ht);
     m_meso_ht.resize(num_meso_ht);
@@ -64,8 +66,10 @@ void ABLMesoForcingMom::mean_velocity_init(
 
     m_zht.resize(m_nht);
     m_vavg_ht.resize(m_nht);
-    m_error_meso_avg_U.resize(m_nht);
-    m_error_meso_avg_V.resize(m_nht);
+    // Zero until the first update in ABL::pre_advance_work: the initial
+    // iterations apply this source term before that
+    m_error_meso_avg_U.resize(m_nht, 0.0_rt);
+    m_error_meso_avg_V.resize(m_nht, 0.0_rt);
     m_err_U.resize(m_nht);
     m_err_V.resize(m_nht);
 

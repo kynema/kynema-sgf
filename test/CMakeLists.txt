@@ -345,6 +345,12 @@ if(KYNEMA_SGF_ENABLE_NETCDF)
   add_test_re(abl_kosovic_neutral 485.44)
   add_test_re(abl_kosovic_neutral_ib 1860.11)
   add_test_re(abl_meso_input_dpa 62.36)
+  add_test_re(abl_meso_input_dpa_init_iters)
+  # An initial iteration that ran on forcing profiles without a value (NaN
+  # under amrex.init_snan) leaves projections with no iteration and no residual
+  # in the log; this fails the test also where floating-point traps are off
+  set_tests_properties(abl_meso_input_dpa_init_iters PROPERTIES
+                       FAIL_REGULAR_EXPRESSION "MAC_projection +0 +0 +0\n")
   add_test_re(abl_meso_input_ipa 58.95)
   add_test_re(abl_meso_tendency 54.48)
   add_test_re(abl_sampling_netcdf 557.72)
