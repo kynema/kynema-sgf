@@ -159,6 +159,79 @@ TEST_F(WaveUtilsTest, combine_linear)
     EXPECT_NEAR(result, ((1.0_rt - Gamma) * target) + (Gamma * current), tol);
 }
 
+TEST_F(WaveUtilsTest, approx_liquid_centroid_z_interp)
+{
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    constexpr amrex::Real below = 1.0_rt;
+    constexpr amrex::Real center = 3.0_rt;
+    namespace wu = kynema_sgf::ocean_waves::utils;
+
+    // Full cell keeps cell-center value
+    EXPECT_NEAR(
+        wu::approx_liquid_centroid_z_interp(1.0_rt, below, center), center,
+        tol);
+    // Nearly empty cell: centroid approaches the bottom face
+    EXPECT_NEAR(
+        wu::approx_liquid_centroid_z_interp(0.0_rt, below, center),
+        0.5_rt * (below + center), tol);
+    // Half full: centroid is a quarter cell below center
+    EXPECT_NEAR(
+        wu::approx_liquid_centroid_z_interp(0.5_rt, below, center), 2.5_rt,
+        tol);
+    // Never extrapolates beyond the bracketing values
+    for (int n = 0; n <= 100; ++n) {
+        const amrex::Real vof = 0.01_rt * n;
+        const amrex::Real v =
+            wu::approx_liquid_centroid_z_interp(vof, below, center);
+        EXPECT_GE(v, below);
+        EXPECT_LE(v, center + tol);
+        // Decreasing profile: the larger value is in the cell below
+        constexpr amrex::Real vel_below = center;
+        constexpr amrex::Real vel = below;
+        EXPECT_GE(
+            wu::approx_liquid_centroid_z_interp(vof, vel_below, vel),
+            vel - tol);
+    }
+}
+
+TEST_F(WaveUtilsTest, liquid_centroid_z)
+{
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    constexpr amrex::Real zc = 0.3_rt;
+    constexpr amrex::Real dz = 0.2_rt; // cell spans [0.2, 0.4]
+    namespace wu = kynema_sgf::ocean_waves::utils;
+
+    // Surface at or above the cell top: full cell, cell center
+    EXPECT_NEAR(wu::liquid_centroid_z(0.4_rt, zc, dz), zc, tol);
+    EXPECT_NEAR(wu::liquid_centroid_z(5.0_rt, zc, dz), zc, tol);
+    // Surface at or below the cell bottom: bottom face
+    EXPECT_NEAR(wu::liquid_centroid_z(0.2_rt, zc, dz), 0.2_rt, tol);
+    EXPECT_NEAR(wu::liquid_centroid_z(-5.0_rt, zc, dz), 0.2_rt, tol);
+    // Surface inside the cell: midpoint of [z_bottom, eta]
+    EXPECT_NEAR(wu::liquid_centroid_z(0.35_rt, zc, dz), 0.275_rt, tol);
+    // Within cell, never above surface or cell center
+    for (int n = 0; n <= 100; ++n) {
+        const amrex::Real eta = 0.2_rt + (0.002_rt * n);
+        const amrex::Real z = wu::liquid_centroid_z(eta, zc, dz);
+        EXPECT_LE(z, eta + tol);
+        EXPECT_LE(z, zc + tol);
+        EXPECT_GE(z, 0.2_rt - tol);
+    }
+}
+
+TEST_F(WaveUtilsTest, surface_below_cell_top)
+{
+    constexpr amrex::Real zc = 0.3_rt;
+    constexpr amrex::Real dz = 0.2_rt; // cell spans [0.2, 0.4]
+    namespace wu = kynema_sgf::ocean_waves::utils;
+    EXPECT_TRUE(wu::surface_below_cell_top(0.35_rt, zc, dz));
+    EXPECT_TRUE(wu::surface_below_cell_top(-1.0_rt, zc, dz));
+    EXPECT_FALSE(wu::surface_below_cell_top(0.4_rt, zc, dz));
+    EXPECT_FALSE(wu::surface_below_cell_top(1.0_rt, zc, dz));
+}
+
 TEST_F(WaveUtilsTest, harmonize_profiles)
 {
     constexpr amrex::Real tol =
