@@ -132,6 +132,124 @@ part is absorbed in the pressure. The model also reads
    Coefficient of the length scale in unstable stratification. Must be > 0;
    the run aborts otherwise.
 
+.. input_param:: KLAxell_coeffs.sigma_k
+
+   **type:** Real, optional, default = 0.5
+
+   Schmidt number :math:`\sigma_k` of the turbulent kinetic energy: the TKE
+   equation diffuses with :math:`\mu_t / \sigma_k`. The default 0.5 keeps the
+   earlier diffusivity :math:`2 \mu_t`. 1.0 is the value of Axell and Liungman
+   (2001) and of the 1-D column of amrTerrain, which writes it into the decks
+   it makes. Must be finite and > 0; the run aborts otherwise.
+
+.. input_param:: KLAxell_coeffs.long_tail_length
+
+   **type:** Real, optional, default = 0
+
+   Long-tail stable mixing of the ECMWF model (Beljaars and Viterbo 1998;
+   IFS documentation Part IV, cycle 50r1, equations 3.55 and 3.57) in stable cells,
+   with :math:`\lambda` this value (m), :math:`Ri = N^2/S^2`, :math:`S` the
+   strain-rate magnitude and :math:`z` the height above the ground:
+
+   .. math::
+
+      \frac{1}{l} = \frac{1}{\kappa z} + \frac{1}{\lambda}, \quad
+      K_m = \frac{l^2 S}{1 + 2 b\, Ri / \sqrt{1 + d\, Ri}}, \quad
+      K_h = \frac{l^2 S}{1 + 2 b\, Ri \sqrt{1 + d\, Ri}}, \quad
+      b = 5,\ d = 1.
+
+   :math:`\mu_t` is at least :math:`\rho K_m` and the heat diffusivity
+   :math:`\mu_t / Pr_t` at least :math:`\rho K_h`; the buoyancy production
+   of :math:`k` uses the larger heat diffusivity. Unlike the
+   :math:`k`-:math:`l` closure this mixing vanishes neither with :math:`k`
+   nor at a critical Richardson number. Above a stable boundary layer
+   :math:`k` and :math:`\mu_t` otherwise go to zero, and in a wide domain
+   roll structures a few km apart can grow. The extra mixing weakens and
+   raises a low-level jet.
+
+   Notes. :math:`S` is the full strain-rate magnitude
+   :math:`\sqrt{2 S_{ij} S_{ij}}`, not only the vertical shear of the ECMWF
+   model, so horizontal deformation lowers :math:`Ri`. :math:`\mu_t` is one
+   value, so horizontal mixing is raised with vertical mixing. The raised
+   :math:`\mu_t` and heat diffusivity enter the shear and buoyancy
+   production of :math:`k`, so the floor feeds :math:`k`. The floor is the
+   neutral :math:`l^2 S` as :math:`N^2 \to 0^+` and zero for
+   :math:`N^2 \le 0`. Above :math:`Ri \approx 0.5` the heat flux
+   :math:`K_h N^2` falls as :math:`N^2` grows, a property of these functions
+   that can sharpen an inversion. :math:`K_m` grows faster than :math:`S`
+   (:math:`d \ln K_m / d \ln S` up to 2.3), and :math:`\mu_t` is evaluated
+   from the previous step's velocity, so the Crank-Nicolson diffusion of
+   momentum stays stable only for :math:`K_m \Delta t / \Delta z^2` below
+   about 0.2 (backward Euler: about 0.37). The terrain face stress and the
+   canopy limit act after the floor and can lower :math:`\mu_t` in drag
+   cells. The same form as the
+   amrTerrain 1-D column's ``oneDSolverLongTailLength`` and ERF's
+   ``erf.rans_long_tail_length``; amrTerrain writes 30 for a stable case and
+   0 for neutral and unstable ones. 0 (default): off. Must be finite and
+   :math:`\ge 0`, and needs :input_param:`KLAxell_coeffs.legacy_alphaeff` =
+   false; the run aborts otherwise.
+
+.. input_param:: KLAxell_coeffs.length_scale_type
+
+   **type:** String, optional, default = ``lambda30``
+   (``table`` when :input_param:`KLAxell_coeffs.length_scale_file` is given)
+
+   The surface (geometric) length scale :math:`l_s(z)`, :math:`z` the height
+   above the ground as for :input_param:`KLAxell_coeffs.length_scale_file`.
+
+   - ``amrterrain``: the length of the amrTerrain 1-D column,
+     :math:`1/l_s^2 = 1/(\kappa (z + z_0))^2 + 1/l_{max}^2` with
+     :math:`l_{max} = \min(0.00027\, G / |f|, 100\ \mathrm{m})`.
+     :math:`z_0` is the wall model's roughness (``ABL.surface_roughness_z0``,
+     or ``ABL.aerodynamic_roughness_length`` when the aerodynamic and
+     thermal lengths are both given), :math:`G` the horizontal
+     speed of ``GeostrophicForcing.geostrophic_wind`` and :math:`f` the
+     Coriolis parameter of ``CoriolisForcing``. Without both of those
+     momentum sources, :math:`l_{max} = 100` m.
+   - ``lambda30``: :math:`\lambda \kappa z / (\lambda + \kappa z)` with
+     :math:`\lambda = 30` m (default), the form used before this input
+     existed.
+   - ``table``: :input_param:`KLAxell_coeffs.length_scale_file`.
+
+   Any other value aborts. ``table`` without a file, or a file with another
+   type, aborts. ``amrterrain`` aborts if :math:`z_0` is not finite and > 0,
+   if ``GeostrophicForcing`` is active without
+   ``GeostrophicForcing.geostrophic_wind`` (for example with a time table),
+   or if :math:`G` is 0 with ``CoriolisForcing`` active (without it,
+   :math:`l_{max} = 100` m whatever :math:`G`).
+
+.. input_param:: KLAxell_coeffs.length_scale_file
+
+   **type:** String, optional, default = none
+
+   Table of the surface length scale :math:`l_s(z)`, with :math:`z` the
+   height above the ground: the distance from the wall at ``geometry.prob_lo``
+   on flat ground; with ``TerrainDrag``, the height above the terrain height,
+   or above the top face of the blanked column with
+   :input_param:`KLAxell.terrain_blanked_face_length`, and at least
+   :math:`\Delta z / 2` in either case. Each line holds two numbers,
+   the height in m and the length in m; blank lines and lines that start
+   with ``#`` are skipped. :math:`l_s` is interpolated linearly in the table
+   and held at its end values outside it. Giving the file selects
+   ``table`` in :input_param:`KLAxell_coeffs.length_scale_type`.
+
+   The 1-D column of amrTerrain writes this table (``rans_1d_lscale.info``)
+   with the length it used to make the initial profile in
+   ``ABL.rans_1dprofile_file``. With ``lambda30`` the model's
+   length differs from the column's (by a factor of 0.47 at 100 m for a
+   column with a 87 m asymptotic length), and the precursor moves away from
+   the profile with an inertial oscillation. The table, or the ``amrterrain``
+   form with the same :math:`z_0`, :math:`G` and :math:`f`, removes that
+   difference. Other differences between the two closures remain, for
+   example the neutral switch below :input_param:`ABL.meso_sponge_start`,
+   the default stable length coefficient (0.25 here, 0.35 in the column) and
+   the wall condition for :math:`k`.
+
+   The run aborts when the file cannot be opened, when a line does not hold
+   exactly two finite numbers, when a height is negative or does not
+   increase, when a length is not > 0, or when there are fewer than two
+   rows.
+
 .. input_param:: KLAxell_coeffs.legacy_alphaeff
 
    **type:** Boolean, optional, default = false

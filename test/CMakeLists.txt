@@ -236,6 +236,16 @@ add_test_r(metmast_uniform_nudge)
 add_test_r(abl_multiphase_laminar_2planes)
 add_test_r(abl_near_surf_temp_timetable)
 add_test_r(abl_specifiedmol_neutral_legacy_alphaeff)
+# The amrTerrain 1-D column's KLAxell length (amrterrain) and TKE diffusivity
+# (sigma_k = 1.0), both opt-in
+add_test_r(abl_specifiedmol_neutral_amrterrain_lscale)
+# KLAxell_coeffs.length_scale_file holding the lambda30 length at the cell
+# centres: abl_specifiedmol_neutral to round-off
+add_test_r(abl_specifiedmol_neutral_lscale_file)
+# A length-scale table whose heights do not increase aborts
+add_test_r(klaxell_length_scale_file_abort)
+set_tests_properties(klaxell_length_scale_file_abort PROPERTIES
+                     PASS_REGULAR_EXPRESSION "KLAxell_coeffs.length_scale_file: line 4 of .*lscale_bad.info: heights must increase")
 add_test_r(abl_specifiedmol_stable)
 add_test_r(abl_specifiedmol_unstable)
 add_test_r(abl_stable)

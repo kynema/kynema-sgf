@@ -7,7 +7,10 @@
 #include "src/wind_energy/SurfaceStability.H"
 #include "src/utilities/math_ops.H"
 #include "AMReX_ParmParse.H"
+
+#include <tuple>
 #include "AMReX_REAL.H"
+#include "AMReX_ParallelDescriptor.H"
 
 #include <cmath>
 #include <limits>
@@ -444,6 +447,121 @@ TEST_F(KLAxellTerrainTest, wall_stencil_uses_the_flat_ground_stencil)
         EXPECT_NEAR(strain(13, 10, 1), 3.0_rt * m_shear, m_tol * m_shear);
         EXPECT_NEAR(strain(18, 10, 1), 3.0_rt * m_shear, m_tol * m_shear);
         EXPECT_NEAR(strain(5, 5, 8), m_shear, m_tol * m_shear);
+    }
+}
+
+// KLAxell_coeffs.long_tail_length = 30 m over terrain: stable profile
+// (N^2 = g beta 0.01 = 3.27e-4 1/s^2) and shear s = 0.05 1/s (Ri = 0.1308);
+// the long-tail K_m exceeds the k-l viscosity, so mu_t = rho K_m with z the
+// height above the terrain: 172 m on the plateau, 272 m on flat ground at
+// the same level. Values from the published form (IFS documentation Part
+// IV, Cy50r1, Eqs. 3.55, 3.57; b = 5, d = 1), computed independently.
+TEST_F(KLAxellTerrainTest, long_tail_uses_the_height_above_the_terrain)
+{
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+    }
+    setup();
+    init_stable_temperature();
+    update_viscosity();
+    const auto mu_lt = [this](const amrex::Real z) {
+        const amrex::Real N2 = 9.81_rt * m_beta * m_dTdz;
+        const amrex::Real Ri = N2 / (m_shear * m_shear);
+        const amrex::Real l =
+            1.0_rt / ((1.0_rt / (0.41_rt * z)) + (1.0_rt / 30.0_rt));
+        return m_rho0 * l * l * m_shear /
+               (1.0_rt + (10.0_rt * Ri / std::sqrt(1.0_rt + Ri)));
+    };
+    const amrex::Real tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-9_rt;
+    EXPECT_NEAR(mu(15, 10, 8), mu_lt(172.0_rt), tol * mu_lt(172.0_rt));
+    EXPECT_NEAR(mu(5, 5, 8), mu_lt(272.0_rt), tol * mu_lt(272.0_rt));
+    EXPECT_GT(mu_lt(272.0_rt), 1.05_rt * mu_lt(172.0_rt));
+    // the blanked cells stay at zero
+    EXPECT_EQ(mu(15, 10, 1), 0.0_rt);
+}
+
+// KLAxell_coeffs.long_tail_length must be finite and >= 0, and needs the
+// non-legacy heat diffusivity
+TEST_F(KLAxellTerrainTest, long_tail_length_checks_abort)
+{
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", -1.0_rt);
+    }
+    expect_abort("long_tail_length = ");
+}
+
+TEST_F(KLAxellTerrainTest, long_tail_length_needs_the_new_heat_diffusivity)
+{
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+        pp.add("legacy_alphaeff", true);
+    }
+    expect_abort("long_tail_length needs");
+}
+
+// KLAxell_coeffs.length_scale_file replaces lambda kappa z / (lambda + kappa z)
+// with the table, read at the height above the terrain and held at its last
+// value above it. The table is piecewise linear and unlike the default, so
+// each cell checks one interval: the drag cell on the plateau at the floor
+// dz / 2 = 16 m, the cell above it 44 m above the terrain height, a flat
+// cell at 272 m and one above the table at 336 m.
+TEST_F(KLAxellTerrainTest, length_scale_file_sets_the_surface_length)
+{
+    const std::string fname = "klaxell_terrain_lscale.info";
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::ofstream os(fname);
+        os << "# z l\n0 1\n40 5\n100 11\n300 20\n";
+    }
+    amrex::ParallelDescriptor::Barrier();
+    set_string("KLAxell_coeffs", "length_scale_file", fname);
+    setup();
+    update_viscosity();
+    const auto mu_l = [this](const amrex::Real l) {
+        return m_rho0 * m_Cmu * l * std::sqrt(m_tke);
+    };
+    const amrex::Real l16 = 1.0_rt + (4.0_rt * 16.0_rt / 40.0_rt);
+    const amrex::Real l44 = 5.0_rt + (6.0_rt * 4.0_rt / 60.0_rt);
+    const amrex::Real l272 = 11.0_rt + (9.0_rt * 172.0_rt / 200.0_rt);
+    EXPECT_NEAR(mu(15, 10, 3), mu_l(l16), m_tol * mu_l(l16));
+    EXPECT_NEAR(mu(15, 10, 4), mu_l(l44), m_tol * mu_l(l44));
+    EXPECT_NEAR(mu(5, 5, 8), mu_l(l272), m_tol * mu_l(l272));
+    EXPECT_NEAR(mu(5, 5, 10), mu_l(20.0_rt), m_tol * mu_l(20.0_rt));
+    amrex::ParallelDescriptor::Barrier();
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::remove(fname.c_str());
+    }
+}
+
+// The default amrterrain surface length over terrain:
+// 1/l^2 = 1/(kappa (z + z0))^2 + 1/l_max^2 at the height z above the terrain,
+// l_max = 100 m without CoriolisForcing and GeostrophicForcing. The drag cell
+// on the plateau at the floor dz / 2 = 16 m, the cell above it 44 m above the
+// terrain height and a flat cell at 272 m.
+TEST_F(KLAxellTerrainTest, amrterrain_length_over_terrain)
+{
+    set_string("KLAxell_coeffs", "length_scale_type", "amrterrain");
+    setup();
+    update_viscosity();
+    const amrex::Real kappa = 0.41_rt;
+    const auto l_at = [this, kappa](const amrex::Real z) {
+        const amrex::Real lt = kappa * (z + m_z0);
+        return 1.0_rt /
+               std::sqrt(
+                   (1.0_rt / (lt * lt)) + (1.0_rt / (100.0_rt * 100.0_rt)));
+    };
+    const auto mu_l = [this](const amrex::Real l) {
+        return m_rho0 * m_Cmu * l * std::sqrt(m_tke);
+    };
+    for (const auto& [i, j, k, z] :
+         {std::tuple<int, int, int, amrex::Real>{15, 10, 3, 16.0_rt},
+          {15, 10, 4, 44.0_rt},
+          {5, 5, 8, 272.0_rt}}) {
+        const amrex::Real m = mu_l(l_at(z));
+        EXPECT_NEAR(mu(i, j, k), m, m_tol * m) << "z = " << z;
     }
 }
 

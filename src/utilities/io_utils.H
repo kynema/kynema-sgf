@@ -107,6 +107,24 @@ struct Rans1DProfile
  */
 Rans1DProfile read_rans_1d_profile(const std::string& fname);
 
+//! Columns of a length-scale table (KLAxell_coeffs.length_scale_file)
+struct LengthScaleTable
+{
+    amrex::Vector<amrex::Real> z; ///< Height above the ground (m)
+    amrex::Vector<amrex::Real> l; ///< Length scale (m)
+};
+
+/** Read a length-scale table (KLAxell_coeffs.length_scale_file)
+ *
+ *  Each line holds two numbers, `z l`: a height above the ground and a
+ *  length. Blank lines and lines that start with `#` are skipped. Aborts,
+ *  naming `key`, when the file cannot be opened, when a line does not hold
+ *  exactly two finite numbers, when a height is negative or does not
+ *  increase, when a length is not > 0, or when there are fewer than two rows.
+ */
+LengthScaleTable
+read_length_scale_table(const std::string& fname, const std::string& key);
+
 } // namespace kynema_sgf::ioutils
 
 #endif /* IO_UTILS_H */

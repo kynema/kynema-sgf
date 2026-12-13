@@ -2,6 +2,7 @@
 #define KLAXELL_H
 
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include "src/core/ScratchField.H"
 #include "src/turbulence/TurbModelBase.H"
@@ -9,6 +10,7 @@
 #include "src/wind_energy/SurfaceStability.H"
 #include "AMReX_REAL.H"
 #include "AMReX_GpuQualifiers.H"
+#include "AMReX_GpuContainers.H"
 #include "AMReX_Extension.H"
 
 using namespace amrex::literals;
@@ -34,6 +36,58 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int terrain_blanked_cells(
         ++n;
     }
     return n;
+}
+
+//! Eddy diffusivities of momentum and heat (m^2/s)
+struct EddyDiffusivities
+{
+    amrex::Real Km{0.0_rt};
+    amrex::Real Kh{0.0_rt};
+};
+
+/** Long-tail stable diffusivities of the ECMWF model (Beljaars and Viterbo
+ *  1998; IFS documentation Part IV, Cy50r1, Eqs. 3.55 and 3.57), for
+ *  KLAxell_coeffs.long_tail_length
+ *
+ *  Ri = N^2 / S^2, 1/l = 1/(kappa z) + 1/lambda,
+ *  K_m = l^2 S / (1 + 2 b Ri / sqrt(1 + d Ri)),
+ *  K_h = l^2 S / (1 + 2 b Ri sqrt(1 + d Ri)), b = 5, d = 1.
+ *  Zero where N^2 <= 0, S <= 0, z <= 0 or lambda <= 0. Unlike the k-l
+ *  closure it does not vanish with k or at a critical Ri.
+ *
+ *  @param lambda Asymptotic mixing length (m)
+ *  @param kappa von Karman constant
+ *  @param z Height above the ground (m)
+ *  @param N2 Squared buoyancy frequency (1/s^2)
+ *  @param S Shear (strain-rate magnitude, 1/s)
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE EddyDiffusivities
+long_tail_diffusivities(
+    const amrex::Real lambda,
+    const amrex::Real kappa,
+    const amrex::Real z,
+    const amrex::Real N2,
+    const amrex::Real S) noexcept
+{
+    EddyDiffusivities K;
+    if (!(lambda > 0.0_rt) || !(N2 > 0.0_rt) || !(S > 0.0_rt) ||
+        !(z > 0.0_rt)) {
+        return K;
+    }
+    constexpr amrex::Real b = 5.0_rt;
+    constexpr amrex::Real d = 1.0_rt;
+    const amrex::Real Ri = N2 / (S * S);
+    // S * S can underflow in single precision: Ri = inf would give inf / inf
+    // = NaN below; K tends to 0 there (K_m ~ Ri^(-1/2) l^2 S)
+    if (!(Ri < 1.0e30_rt)) {
+        return K;
+    }
+    const amrex::Real l = 1.0_rt / ((1.0_rt / (kappa * z)) + (1.0_rt / lambda));
+    const amrex::Real q = std::sqrt(1.0_rt + (d * Ri));
+    const amrex::Real base = l * l * S;
+    K.Km = base / (1.0_rt + (2.0_rt * b * Ri / q));
+    K.Kh = base / (1.0_rt + (2.0_rt * b * Ri * q));
+    return K;
 }
 
 /** Base class for 1-Equation RANS TKE turbulence model
@@ -79,6 +133,10 @@ public:
      *  @param velocity Velocity field of the state being updated
      */
     void terrain_wall_strain_rate(const Field& velocity);
+
+    //! z0 and l_max of the amrterrain surface length, from the ABL,
+    //! CoriolisForcing and GeostrophicForcing inputs
+    void set_amrterrain_length();
 
     /** With TerrainDrag and ``KLAxell.terrain_blanked_face_length``: height
      *  of the top face of the blanked column, from which the mixing length is
@@ -138,6 +196,23 @@ private:
     amrex::Real m_Cmu{0.556_rt};
     amrex::Real m_Cb_stable{0.25_rt};
     amrex::Real m_Cb_unstable{0.35_rt};
+    //! Schmidt number of k (KLAxell_coeffs.sigma_k): TKE diffusivity
+    //! mu_t / sigma_k
+    amrex::Real m_sigma_k{0.5_rt};
+    //! KLAxell_coeffs.long_tail_length (m): asymptotic length of the
+    //! long-tail stable mixing; mu_t and alpha_t are at least the
+    //! long_tail_diffusivities in stable cells. 0 (default): off
+    amrex::Real m_lt_length{0.0_rt};
+    //! Surface length-scale table (KLAxell_coeffs.length_scale_file): heights
+    //! above the ground (m) and lengths (m); empty for the lambda = 30 m form
+    amrex::Gpu::DeviceVector<amrex::Real> m_lscale_z;
+    amrex::Gpu::DeviceVector<amrex::Real> m_lscale_l;
+    //! Surface length form (KLAxell_coeffs.length_scale_type)
+    enum class LengthScaleType : std::uint8_t { amrterrain, lambda30, table };
+    LengthScaleType m_lscale_type{LengthScaleType::lambda30};
+    //! amrterrain form: roughness length and asymptotic length (m)
+    amrex::Real m_lscale_z0{0.1_rt};
+    amrex::Real m_lscale_lmax{100.0_rt};
     //! von Karman constant (ABL.kappa), shared with KransAxell
     amrex::Real m_kappa{0.41_rt};
     Field& m_temperature;
