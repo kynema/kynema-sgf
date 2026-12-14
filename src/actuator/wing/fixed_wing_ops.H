@@ -260,7 +260,6 @@ airfoil_lookup<FixedWing>(FixedWing::DataType& data)
     return *data.meta().aflookup;
 }
 
-// Note: inline is necessary here to avoid duplicate symbol errors
 template <>
 inline void write_checkpoint<FixedWing>(
     typename FixedWing::DataType& data, const std::string& chkname)
@@ -268,7 +267,6 @@ inline void write_checkpoint<FixedWing>(
     wing::write_checkpoint<FixedWing>(data, chkname);
 }
 
-// Note: inline is necessary here to avoid duplicate symbol errors
 template <>
 inline void stage_checkpoint<FixedWing>(typename FixedWing::DataType& data)
 {
