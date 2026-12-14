@@ -348,8 +348,12 @@ They have no effect on flat ground; turned on without ``TerrainDrag`` in
    ``ABL.wall_het_model = mol``, and :math:`\kappa`, :math:`L` and the
    stability constants (``ABL.kappa``, ``ABL.monin_obukhov_length``,
    ``ABL.mo_beta_m``, ``ABL.mo_gamma_m``) are the ``ABL`` inputs the model
-   already reads for its stability functions. The shear production of the
-   drag cell keeps the model viscosity.
+   already reads for its stability functions. With
+   :input_param:`ABL.surface_stability_type` ``= heat_flux``, :math:`u_*` is
+   that of the surface layer solved per drag cell for
+   :input_param:`ABL.surface_temp_flux`, from the wind and potential
+   temperature of the cell above (as in ``DragForcing``). The shear production
+   of the drag cell keeps the model viscosity.
 
 .. input_param:: KLAxell.terrain_face_heat_flux
 
@@ -369,6 +373,11 @@ They have no effect on flat ground; turned on without ``TerrainDrag`` in
       q = -u_*\theta_*, \qquad
       \alpha_f = \frac{\rho q \Delta z}{\theta_k - \theta_{k+1}}, \qquad
       \alpha_k = \max(2\alpha_f - \alpha_{k+1}, \alpha_{lam}).
+
+   With :input_param:`ABL.surface_stability_type` ``= heat_flux``, :math:`q` is
+   the flux of the surface layer solved per drag cell: the input
+   :input_param:`ABL.surface_temp_flux`, or, where the wind is too weak for it,
+   the largest flux the surface layer at :math:`1.5\Delta z` can carry.
 
    The diffusivity is left unchanged where the temperature difference is below
    :math:`10^{-4}` K or runs against the flux. Near neutral (large

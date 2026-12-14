@@ -212,6 +212,20 @@ void require_obukhov_length(const StabilityParams& p, const std::string& caller)
     }
 }
 
+void require_obukhov_length_or_heat_flux(
+    const StabilityParams& p, const std::string& caller)
+{
+    if ((p.type != StabilityType::MONIN_OBUKHOV_LENGTH) &&
+        (p.type != StabilityType::HEAT_FLUX)) {
+        amrex::Abort(
+            caller +
+            " takes the surface heat flux from ABL.surface_temp_flux; "
+            "ABL.surface_stability_type = " +
+            type_name(p.type) +
+            " is not supported (use monin_obukhov_length or heat_flux)");
+    }
+}
+
 amrex::Real mean_inverse_obukhov_length(
     const StabilityParams& p,
     const CFDSim& sim,

@@ -145,11 +145,15 @@ KLAxell<Transport>::KLAxell(CFDSim& sim)
     }
     // The friction velocity comes from ABL.monin_obukhov_length and the TKE
     // boundary condition from ABL.surface_temp_flux, both taken from the same
-    // 1-D RANS solution
+    // 1-D RANS solution. With ABL.surface_stability_type = heat_flux the
+    // terrain-drag cells (terrain_face_stress, terrain_face_heat_flux) solve
+    // the surface layer for that flux instead; the other surface types
+    // abort
     {
         const auto stability = surface_stability::parse(
             identifier(), this->m_transport.reference_temperature());
-        surface_stability::require_obukhov_length(stability, identifier());
+        surface_stability::require_obukhov_length_or_heat_flux(
+            stability, identifier());
         // The length scale uses the same ABL.kappa as the KransAxell wall
         // boundary condition; parse() aborts unless it is > 0
         m_kappa = stability.kappa;
@@ -755,7 +759,7 @@ void KLAxell<Transport>::update_turbulent_viscosity(
     // cell of its box; the fill is then repeated for the drag cells
     if (m_terrain_face_stress && has_terrain) {
         for (int lev = 0; lev < nlevels; ++lev) {
-            terrain_face_stress(lev, vel, den);
+            terrain_face_stress(lev, vel, m_temperature.state(fstate), den);
         }
         amrex::Gpu::streamSynchronize();
         mu_turb.fillpatch(this->m_sim.time().current_time());
@@ -880,11 +884,17 @@ void KLAxell<Transport>::terrain_blanked_face_height(
 //      mu_f = rho u*^2 dz / max(|U_{k+1} - U_k|, 1e-2),
 //      mu_k = max(2 mu_f - mu_{k+1}, 0),
 //  with z0 floored at 1e-4 m and psi_m = 0 unless ABL.wall_het_model = mol,
-//  as in DragForcing. The shear production of the drag cell keeps the model
-//  viscosity.
+//  as in DragForcing. With ABL.surface_stability_type = heat_flux, u* and L
+//  are solved per cell for the given flux from the wind and temperature of
+//  the cell above (surface_stability::solve, as DragForcing and
+//  DragTempForcing do). The shear production of the drag cell keeps the
+//  model viscosity.
 template <typename Transport>
 void KLAxell<Transport>::terrain_face_stress(
-    const int lev, const Field& velocity, const Field& density)
+    const int lev,
+    const Field& velocity,
+    const Field& temperature,
+    const Field& density)
 {
     const auto& repo = this->m_sim.repo();
     const amrex::Real dz = repo.mesh().Geom(lev).CellSize()[2];
@@ -896,10 +906,13 @@ void KLAxell<Transport>::terrain_face_stress(
                                       1.5_rt * dz / m_stability.obukhov_len,
                                       m_stability.beta_m, m_stability.gamma_m)
                                 : 0.0_rt;
+    const auto stability = m_stability;
+    const bool local = stability.is_local();
     auto& mu_turb = this->mu_turb();
     const auto& mu_arrs = mu_turb(lev).arrays();
     const auto& rho_arrs = density(lev).const_arrays();
     const auto& v_arrs = velocity(lev).const_arrays();
+    const auto& t_arrs = temperature(lev).const_arrays();
     const auto& drag_arrs =
         repo.get_int_field("terrain_drag")(lev).const_arrays();
     const auto& z0_arrs = repo.get_field("terrainz0")(lev).const_arrays();
@@ -916,7 +929,11 @@ void KLAxell<Transport>::terrain_face_stress(
                 (v(i, j, k + 1, 0) * v(i, j, k + 1, 0)) +
                 (v(i, j, k + 1, 1) * v(i, j, k + 1, 1)));
             const amrex::Real us =
-                kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
+                local ? surface_stability::solve(
+                            stability, mref, t_arrs[nbx](i, j, k + 1),
+                            1.5_rt * dz, z0)
+                            .utau
+                      : kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
             const amrex::Real du = v(i, j, k + 1, 0) - v(i, j, k, 0);
             const amrex::Real dv = v(i, j, k + 1, 1) - v(i, j, k, 1);
             const amrex::Real dM = amrex::max<amrex::Real>(
@@ -1031,6 +1048,10 @@ void KLAxell<Transport>::update_alphaeff(Field& alphaeff)
 //      theta* = theta_k u*^2 / (kappa g L),   q = -u* theta*,
 //      alpha_f = rho q dz / (theta_k - theta_{k+1}),
 //      alpha_k = max(2 alpha_f - alpha_{k+1}, alpha_lam).
+//  With ABL.surface_stability_type = heat_flux, u* and q are those of the
+//  surface layer solved per cell for the given flux (surface_stability::solve
+//  from the cell above, as in DragTempForcing): q is the input flux, or the
+//  flux the stable bound zeta = 2 can carry where the wind is too weak for it.
 //  Left unchanged where the difference is below 1e-4 K or runs against the
 //  flux (q (theta_k - theta_{k+1}) <= 0). Called after the fill of alphaeff,
 //  since alpha_{k+1} is a ghost cell when the drag cell is the top cell of
@@ -1057,8 +1078,13 @@ void KLAxell<Transport>::terrain_face_heat_flux(
     const amrex::Real min_z0 = 1.0e-4_rt;
     const amrex::Real L = m_stability.obukhov_len;
     const amrex::Real gmod = m_stability.gravity;
-    const amrex::Real psi_ref = surface_stability::psi_m(
-        1.5_rt * dz / L, m_stability.beta_m, m_stability.gamma_m);
+    const auto stability = m_stability;
+    const bool local = stability.is_local();
+    // Only the Obukhov-length input has a fixed L
+    const amrex::Real psi_ref =
+        local ? 0.0_rt
+              : surface_stability::psi_m(
+                    1.5_rt * dz / L, m_stability.beta_m, m_stability.gamma_m);
     const auto& alpha_arrs = alphaeff(lev).arrays();
     const auto& lam_arrs = lam_alpha(lev).const_arrays();
     const auto& v_arrs = m_vel(lev).const_arrays();
@@ -1080,11 +1106,19 @@ void KLAxell<Transport>::terrain_face_heat_flux(
             const amrex::Real mref = std::sqrt(
                 (v(i, j, k + 1, 0) * v(i, j, k + 1, 0)) +
                 (v(i, j, k + 1, 1) * v(i, j, k + 1, 1)));
-            const amrex::Real us =
-                kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
-            const amrex::Real ts = t(i, j, k) * us * us / (kappa * gmod * L);
             // Upward heat flux, positive when the surface heats the air
-            const amrex::Real q = -us * ts;
+            amrex::Real q = 0.0_rt;
+            if (local) {
+                q = surface_stability::solve(
+                        stability, mref, t(i, j, k + 1), 1.5_rt * dz, z0)
+                        .surf_temp_flux;
+            } else {
+                const amrex::Real us =
+                    kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
+                const amrex::Real ts =
+                    t(i, j, k) * us * us / (kappa * gmod * L);
+                q = -us * ts;
+            }
             // Down-gradient: the flux runs from the drag cell up
             const amrex::Real dth = t(i, j, k) - t(i, j, k + 1);
             if ((q * dth <= 0.0_rt) || (std::abs(dth) < 1.0e-4_rt)) {

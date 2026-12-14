@@ -131,8 +131,11 @@ static constexpr amrex::Real zeta_max = 2.0_rt;
  *  the first one, the physical root with the larger friction velocity.
  *
  *  When there is no root in the range (a stable surface below the critical
- *  wind speed, or a very unstable one at low wind) zeta is held at the bound.
- *  For the heat-flux input the flux is then reduced to the one the bound can
+ *  wind speed, or a very unstable one at low wind) zeta is held at a bound:
+ *  for a stable heat flux at zeta* = min(ln(zref/z0) / (2 gamma_m), zeta_max),
+ *  where the surface layer carries its largest flux, otherwise at the end of
+ *  the range.
+ *  For the heat-flux input the flux is then reduced to the one that zeta can
  *  carry, q = -zeta u_*^3 theta / (zref kappa g), so that the surface
  *  temperature stays bounded; for the surface-temperature inputs the heat
  *  flux follows from the surface temperature.
@@ -217,7 +220,18 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE SurfaceLayerState solve(
                 hi = amrex::min<amrex::Real>(hi, z_peak);
             }
             if ((hi <= 0.0_rt) || (residual(hi) < 0.0_rt)) {
-                zeta = zeta_hi_bound;
+                // No root. The flux the surface layer carries,
+                // zeta (kappa U / (ln - psi_m))^3 theta / (zref kappa g), is
+                // largest at zeta* = ln(zref/z0) / (2 gamma_m), where the
+                // root lies when the input flux equals that capacity: hold
+                // zeta there (at most zeta_max), so that u* and the reduced
+                // flux are continuous across the capacity and do not fall
+                // as the input flux grows past it
+                zeta =
+                    (is_flux && p.gamma_m > 0.0_rt)
+                        ? amrex::min<amrex::Real>(
+                              log_ratio / (2.0_rt * p.gamma_m), zeta_hi_bound)
+                        : zeta_hi_bound;
                 limited = true;
             } else {
                 lo = 0.0_rt;
@@ -303,6 +317,10 @@ std::string type_name(StabilityType type);
 
 //! Abort unless the stability type is the Obukhov length
 void require_obukhov_length(
+    const StabilityParams& p, const std::string& caller);
+
+//! Abort unless the stability type is the Obukhov length or the heat flux
+void require_obukhov_length_or_heat_flux(
     const StabilityParams& p, const std::string& caller);
 
 /** Mean of 1/L over the terrain-drag cells of one level

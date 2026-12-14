@@ -177,8 +177,11 @@ public:
      *  @param velocity Velocity field of the state being updated
      *  @param density Density field of the state being updated
      */
-    void
-    terrain_face_stress(int lev, const Field& velocity, const Field& density);
+    void terrain_face_stress(
+        int lev,
+        const Field& velocity,
+        const Field& temperature,
+        const Field& density);
 
     /** With TerrainDrag, ``KLAxell.terrain_face_heat_flux`` and
      *  ``ABL.wall_het_model = mol``: heat diffusivity of the drag cells sized
@@ -252,8 +255,10 @@ private:
     //! Canopy length scale limit (ForestDrag.canopy_tke, canopy_length_alpha)
     forestdrag::CanopyTurbulence m_canopy;
 
-    //! Surface-layer inputs (ABL.wall_het_model, ABL.monin_obukhov_length,
-    //! ABL.kappa, ABL.mo_beta_m, ABL.mo_gamma_m, incflo.gravity), parsed as
+    //! Surface-layer inputs (ABL.wall_het_model, ABL.surface_stability_type:
+    //! monin_obukhov_length or heat_flux, ABL.monin_obukhov_length,
+    //! ABL.surface_temp_flux, ABL.kappa, ABL.mo_beta_m, ABL.mo_gamma_m,
+    //! incflo.gravity), parsed as
     //! DragForcing and DragTempForcing parse them; used by the face stress
     //! and heat flux below
     surface_stability::StabilityParams m_stability;
