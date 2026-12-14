@@ -49,7 +49,7 @@ void blade_basis(
 // Velocity sample points on the blades at a time
 void update_sample_points(ActuatorSector::DataType& data, amrex::Real time);
 
-// Prescribed kinematics and force points for the coming time step
+// Kinematics and force points for the coming step
 void prescribe_motion(ActuatorSector::DataType& data);
 
 // Set the initial placement and prescribed translation of a mounted rotor.
@@ -158,7 +158,6 @@ struct ComputeLoadsOp<ActuatorSector, ActSrcSector>
     void operator()(ActuatorSector::DataType& data);
 };
 
-// Loads with the prescribed motion of the coming step
 template <>
 struct PredictLoadsOp<ActuatorSector, ActSrcSector>
 {

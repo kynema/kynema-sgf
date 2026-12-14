@@ -77,17 +77,13 @@ struct WingBaseData
     // Data structure required for passing data to the FLLC
     ComponentView component_view;
 
-    // FLLC restart state kept before the post-advance update changes it
-    // (wing::stage_checkpoint): FLLC state, relative velocity and force at
-    // the actuator points. Wing root.
+    // Staged restart state (wing::stage_checkpoint). Wing root.
     bool chk_staged{false};
     std::unique_ptr<FLLCData> chk_fllc;
     VecList chk_vel_rel;
     VecList chk_force;
 
-    // FLLC state read from the restart checkpoint, applied at the next FLLC
-    // update (UpdateFieldsOp): load computations before it must not change
-    // the relative velocity and force it uses
+    // Restart state, applied at the next FLLC update (UpdateFieldsOp)
     std::unique_ptr<FLLCData> rst_fllc;
     VecList rst_vel_rel;
     VecList rst_force;

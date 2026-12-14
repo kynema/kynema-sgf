@@ -66,11 +66,7 @@ public:
 
     virtual void communicate_model_data() = 0;
 
-    /* Keep the restart state that the post-advance load computation changes
-     *
-     *  Called before that computation, so a checkpoint holds the state a
-     *  restart starts its first step from.
-     */
+    // Restart state from before the post-advance load computation
     virtual void stage_checkpoint() = 0;
 
     virtual void prepare_source_term_data() = 0;

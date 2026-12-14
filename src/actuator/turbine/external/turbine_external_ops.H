@@ -283,10 +283,7 @@ void external_write_solver_checkpoint(datatype& data)
     tdata.ext_ptr->write_turbine_checkpoint(tdata.ext_data.tid_local);
 }
 
-/* Fluid velocity last sent to the external solver at the velocity points of
- *  a blade (same first point as the blade views, make_component_views).
- *  Turbine root only.
- */
+// Last fluid velocity sent to the solver, one blade (turbine root)
 template <typename datatype>
 VecList blade_fluid_velocity(const datatype& data, const int ib)
 {
@@ -304,13 +301,8 @@ VecList blade_fluid_velocity(const datatype& data, const int ib)
     return fluid_vel;
 }
 
-/* Keep the FLLC restart state of an external turbine before the
- *  post-advance load computation (ops::stage_checkpoint)
- *
- *  That computation updates the FLLC and sends the fluid velocity at t^{n+1}
- *  to the solver; a restart repeats it in its first step, so the checkpoint
- *  holds the state from before it. Turbine root only.
- */
+// FLLC restart state from before the post-advance load computation (turbine
+// root)
 template <typename datatype>
 void external_stage_checkpoint(datatype& data)
 {
@@ -334,9 +326,8 @@ void external_stage_checkpoint(datatype& data)
  *
  *  External solver checkpoint; once the FLLC has started, per blade its
  *  state, the fluid velocity last sent to the external solver and the forces
- *  the solver returned for it (the pair the next FLLC update uses): as staged
- *  before the post-advance load computation (external_stage_checkpoint), or
- *  the current state before the first step. Turbine root only.
+ *  the solver returned for it (the pair the next FLLC update uses); staged
+ *  if available, else current. Turbine root only.
  */
 template <typename datatype>
 void external_write_checkpoint(datatype& data, const std::string& chkname)
@@ -438,11 +429,7 @@ void advance_external_turbine(datatype& data)
     ext_step<datatype>(data);
 }
 
-/* Predict the loads at t^{n+1} before the external solver advances
- *
- *  Nothing yet: the solver advances with the loads computed from the fluid at
- *  t^n (ComputeLoadsOp, in post_advance_work).
- */
+// Not yet: the solver uses the loads from post_advance_work
 template <typename SolverTurbine, typename SolverData, typename SrcTrait>
 struct PredictLoadsOp<TurbineFromExtSolver<SolverTurbine, SolverData>, SrcTrait>
 {

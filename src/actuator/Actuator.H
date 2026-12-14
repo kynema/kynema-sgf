@@ -104,10 +104,8 @@ private:
 
     std::unique_ptr<ActuatorContainer> m_container;
 
-    // The loads are from the current fluid state: set by post_advance_work.
-    // Unset at initialization and restart (the initial projection and
-    // iterations change the fluid after post_init_actions), so the first
-    // pre_advance_work samples the fluid and computes the loads.
+    // Loads match the current fluid; false after init/restart (first
+    // pre_advance_work resamples)
     bool m_loads_current{false};
 };
 

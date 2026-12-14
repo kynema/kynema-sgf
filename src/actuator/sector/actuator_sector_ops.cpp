@@ -219,9 +219,7 @@ void update_sample_points(
 {
     auto& meta = data.meta();
     auto& grid = data.grid();
-    // Velocity is sampled at the blade positions at the time of the fluid
-    // state (t^{n+1} after a fluid step). ComputeLoadsOp uses it with the
-    // kinematics prescribed for the coming step.
+    // Blade positions at the sampled fluid time
     const auto orientation = meta.body_motion->orientation(time);
     const auto center =
         meta.body_motion->position(time) + (orientation & meta.body_offset);
@@ -758,9 +756,6 @@ void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
     sector::prescribe_motion(data);
 }
 
-/* Loads for the coming step: computed with its prescribed kinematics from the
- *  velocity sampled after the last fluid step
- */
 void PredictLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {

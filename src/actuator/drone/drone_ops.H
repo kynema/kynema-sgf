@@ -43,7 +43,6 @@ struct ComputeLoadsOp<Drone, ActSrcDrone>
     void operator()(Drone::DataType& data);
 };
 
-// Loads with the prescribed motion of the coming step
 template <>
 struct PredictLoadsOp<Drone, ActSrcDrone>
 {

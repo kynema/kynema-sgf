@@ -129,9 +129,8 @@ protected:
         ::kynema_sgf::actuator::ActuatorSector,
         ::kynema_sgf::actuator::ActSrcSector>;
 
-    // Sector advanced into a time step with a large rotation per step: the
-    // velocity is sampled at the start of the step (where post_advance_work of
-    // the previous step samples) and the motion of the step is prescribed
+    // Sector one step in: large rotation per step, sampled at the step start,
+    // motion prescribed
     std::unique_ptr<SectorModel> stepped_sector(
         const amrex::Real omega,
         const amrex::Vector<amrex::Real>& body_angular_velocity,
@@ -151,7 +150,7 @@ protected:
             amrex::ParmParse pp_r("Actuator.R1");
             pp_r.addarr("angular_velocity", body_angular_velocity);
         }
-        // Start away from t = 0 so that the sample time must be set to match
+        // Nonzero start time, so a missing sample time is caught
         sim().time().set_restart_time(5, 5.0e-3_rt);
         auto sector = std::make_unique<SectorModel>(sim(), "R1", 0);
         sector->read_inputs(
@@ -162,8 +161,7 @@ protected:
         sim().time().advance_time();
         ::kynema_sgf::actuator::VecList pos(sector->grid().vel_pos.size());
         auto pos_slice = ::kynema_sgf::utils::slice(pos, 0);
-        // Actuator::update_actuator_and_container_positions sets the sample
-        // time before UpdatePosOp
+        // Set by Actuator in a simulation
         sector->info().sample_time = sim().time().current_time();
         sector->update_positions(pos_slice);
         sector->prescribe_model_motion();

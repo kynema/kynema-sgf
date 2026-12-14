@@ -121,9 +121,7 @@ void Actuator::post_init_actions()
         vel(lev).FillBoundary(m_sim.mesh().Geom()[lev].periodicity());
     }
 
-    // Source term for the initial iterations. The fluid changes before the
-    // first step (initial projection and iterations), so the first
-    // pre_advance_work samples it again.
+    // Source for the initial iterations; resampled in first pre_advance_work
     setup_particle_container();
     update_actuator_and_container_positions(m_sim.time().current_time());
     sample_fields();
@@ -163,13 +161,10 @@ void Actuator::post_regrid_actions()
     setup_particle_container();
 }
 
-/* Work before the fluid step from t^n to t^{n+1}
+/* Before the fluid step t^n -> t^{n+1}
  *
- *  The loads at t^n are from post_advance_work (on the first step, computed
- *  here). Prescribed motion is set for the step, and the loads for the step
- *  are predicted: actuators with prescribed motion compute them with that
- *  motion (PredictLoadsOp). Models with solved motion advance to t^{n+1}.
- *  Positions and forces then go to the source term for the fluid step.
+ *  Loads at t^n from post_advance_work (first step: computed here), then
+ *  prescribed motion, predicted loads, model advance, source term.
  */
 void Actuator::pre_advance_work()
 {
@@ -192,10 +187,8 @@ void Actuator::pre_advance_work()
     communicate_turbine_io();
 }
 
-/* Work after the fluid step from t^n to t^{n+1}
- *
- *  Writes the outputs of the step, then samples the fluid at t^{n+1}, at the
- *  actuator positions at t^{n+1}, and computes the loads from it.
+/* After the fluid step t^n -> t^{n+1}: outputs, then sampling and loads at
+ *  t^{n+1}
  */
 void Actuator::post_advance_work()
 {
@@ -208,8 +201,7 @@ void Actuator::post_advance_work()
         }
     }
 
-    // A checkpoint written after this step holds the restart state from before
-    // the load computation, which a restart repeats in its first step
+    // Checkpoint state from before the load computation (redone on restart)
     for (auto& ac : m_actuators) {
         ac->stage_checkpoint();
     }
@@ -290,8 +282,7 @@ void Actuator::setup_particle_container()
 
 /* Update actuator-node positions.
  *
- *  This physics-level method records the time of the fluid to be sampled
- *  (ActInfo::sample_time) for every actuator, asks each relevant
+ *  This physics-level method sets ActInfo::sample_time, asks each relevant
  *  ActuatorModel to update its position vectors, then updates the sampling
  *  container positions.
  *

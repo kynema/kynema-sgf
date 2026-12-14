@@ -255,8 +255,7 @@ struct ComputeLoadsOp<Joukowsky, ActSrcDisk>
         int ip = 0;
 
         const auto dTheta = kynema_sgf::utils::two_pi() / ddata.num_vel_pts_t;
-        // Time of the sampled fluid: t^{n+1} after a fluid step, the start of
-        // the step the forces are for
+        // Sampled fluid time (start of the step the forces are for)
         const auto current_time = data.info().sample_time;
 
         for (int i = 0; i < ddata.num_vel_pts_r; i++) {

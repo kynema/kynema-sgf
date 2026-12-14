@@ -69,13 +69,7 @@ ComponentView make_component_view(typename T::DataType& data)
     return view;
 }
 
-/* Keep the FLLC restart state of a wing before the post-advance update
- *  (ops::stage_checkpoint)
- *
- *  The post-advance sampling updates the FLLC with the fluid at t^{n+1}; a
- *  restart repeats that in its first step, so the checkpoint holds the state
- *  from before it. Wing root only.
- */
+// FLLC restart state from before the post-advance update (wing root)
 template <typename T>
 void stage_checkpoint(typename T::DataType& data)
 {
@@ -97,8 +91,7 @@ void stage_checkpoint(typename T::DataType& data)
 /* Write the FLLC state of a wing into a checkpoint
  *
  *  FLLC state, plus relative velocity and force at the actuator points
- *  (inputs to the next lift): as staged before the post-advance update
- *  (stage_checkpoint), or the current state before the first step. Wing root
+ *  (inputs to the next lift); staged if available, else current. Wing root
  *  only; nothing before the FLLC starts.
  */
 template <typename T>
@@ -127,8 +120,8 @@ void write_checkpoint(typename T::DataType& data, const std::string& chkname)
 
 /* Read the FLLC state of a wing from the restart checkpoint
  *
- *  Read on every process that computes the wing forces. The state is applied
- *  at the next FLLC update (apply_restart_state).
+ *  Read on every process that computes the wing forces; applied by
+ *  apply_restart_state.
  *
  *  Returns False, with nothing changed, when there is no state for this wing
  *  and time, or it is for other points, positions or FLLC inputs
@@ -160,12 +153,10 @@ bool read_checkpoint(typename T::DataType& data, const std::string& chkname)
     return true;
 }
 
-/* Apply the FLLC state read from the restart checkpoint, if any
+/* Apply the FLLC restart state, if any
  *
- *  Right before the first FLLC update after a restart: the load computations
- *  between the read and this update (with and without the prescribed motion)
- *  recompute the relative velocity and force from the sampled velocity before
- *  its correction.
+ *  Just before the first FLLC update: earlier load computations overwrite
+ *  the relative velocity and force.
  */
 template <typename T>
 void apply_restart_state(typename T::DataType& data)
@@ -404,7 +395,7 @@ struct ComputeLoadsOp<
                     io.restart_file(), data.info().label, time.current_time());
             }
 
-            // Time of the sampled fluid: t^{n+1} after a fluid step
+            // Sampled fluid time, not current_time()
             const bool due =
                 !(wdata.fllc->initialized) &&
                 (data.info().sample_time > wdata.fllc->fllc_start_time);
@@ -453,9 +444,6 @@ struct ComputeLoadsOp<
     }
 };
 
-/* Loads for the coming step: computed with its prescribed motion (actuator
- *  velocity and pitch) from the velocity sampled after the last fluid step
- */
 template <typename ActTrait>
 struct PredictLoadsOp<
     ActTrait,

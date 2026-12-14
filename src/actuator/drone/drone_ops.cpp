@@ -295,7 +295,6 @@ void UpdatePosOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
     auto& grid = data.grid();
     int offset = 0;
     for (auto& rotor : data.meta().rotors) {
-        // Rotors sample at the time the drone samples at
         rotor->data.info().sample_time = data.info().sample_time;
         UpdatePosOp<ActuatorSector, ActSrcSector>()(rotor->data);
         const auto& positions = rotor->data.grid().vel_pos;
@@ -331,9 +330,6 @@ void PrescribeModelMotionOp<Drone, ActSrcDrone>::operator()(
     }
 }
 
-/* Loads for the coming step: computed with its prescribed kinematics from the
- *  velocity sampled after the last fluid step
- */
 void PredictLoadsOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
 {
     ComputeLoadsOp<Drone, ActSrcDrone>()(data);
