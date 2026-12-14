@@ -11,10 +11,7 @@ using namespace amrex::literals;
 
 namespace kynema_sgf::ocean_waves {
 
-/** Base data representation of a regular waves
- *
- *  \ingroup ocean_waves
- */
+/* Base data representation of a regular waves */
 struct RelaxZonesBaseData
 {
     amrex::Real zsl{0.0_rt};
@@ -40,13 +37,23 @@ struct RelaxZonesBaseData
 
     bool has_beach{true};
 
+    bool disable_outlet_vof_term{false};
+
     amrex::Real ramp_period;
 
     bool regrid_occurred{false};
 };
 
 struct RelaxZonesType : public OceanWavesType
-{};
+{
+    /** Whether the target velocity of partially filled cells is moved to the
+     *  approximate liquid-centroid height by interpolating cell-centered
+     *  values after the target fields are set. Wave theories that evaluate
+     *  their kinematics directly at the liquid-centroid height (from the known
+     *  free-surface elevation) leave this false.
+     */
+    static constexpr bool interp_target_velocity_to_liquid_centroid = false;
+};
 
 } // namespace kynema_sgf::ocean_waves
 

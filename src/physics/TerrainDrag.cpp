@@ -81,7 +81,7 @@ void TerrainDrag::initialize_fields(int level, const amrex::Geometry& geom)
 
     BL_PROFILE("kynema-sgf::" + this->identifier() + "::initialize_fields");
 
-    //! Reading the Terrain Coordinates from  file
+    // Reading the Terrain Coordinates from  file
     amrex::Vector<amrex::Real> xterrain;
     amrex::Vector<amrex::Real> yterrain;
     amrex::Vector<amrex::Real> zterrain;
