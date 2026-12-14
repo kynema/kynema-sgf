@@ -46,7 +46,8 @@ void blade_basis(
     vs::Vector& e_theta,
     vs::Vector& e_normal);
 
-void update_midpoint_sample_points(ActuatorSector::DataType& data);
+// Velocity sample points on the blades at a time
+void update_sample_points(ActuatorSector::DataType& data, amrex::Real time);
 
 // Set the initial placement and prescribed translation of a mounted rotor.
 void set_placement(
