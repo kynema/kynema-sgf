@@ -3,6 +3,8 @@
 #include "ks_test_utils/test_utils.H"
 #include "src/ocean_waves/utils/wave_utils_K.H"
 #include "src/ocean_waves/OceanWaves.H"
+#include "src/ocean_waves/relaxation_zones/W2AWaves.H"
+#include "src/ocean_waves/relaxation_zones/relaxation_zones_ops.H"
 #include "src/boundary_conditions/field_boundary_fill/OceanWavesBoundary.H"
 #include "src/utilities/constants.H"
 #include "src/physics/multiphase/MultiPhase.H"
@@ -15,6 +17,10 @@
 using namespace amrex::literals;
 
 namespace kynema_sgf_tests {
+
+namespace {
+amrex::Real bottom_row_mean_u(kynema_sgf::Field& ow_vel, amrex::Real x_max);
+} // namespace
 
 class OceanWavesOpTest : public MeshTest
 {
@@ -115,6 +121,45 @@ protected:
         }
         oceanwaves.post_init_actions();
         oceanwaves_bndry.post_init_actions();
+    }
+
+    // Linear-wave targets at t = 0 (generation zone 2 m = 2 wavelengths);
+    // returns bottom-row mean of x target velocity there
+    amrex::Real linear_target_bottom_mean_u(const int zero_mass_transport)
+    {
+        populate_parameters();
+        {
+            amrex::ParmParse pp("OceanWaves");
+            pp.add("label", (std::string) "lin_ow");
+            amrex::ParmParse ppow("OceanWaves.lin_ow");
+            ppow.add("type", (std::string) "LinearWaves");
+            ppow.add("wave_height", 0.05_rt);
+            ppow.add("wave_length", 1.0_rt);
+            ppow.add("water_depth", 1.0_rt);
+            ppow.add("relax_zone_gen_length", 2.0_rt);
+            ppow.add("numerical_beach_length", 4.0_rt);
+            if (zero_mass_transport >= 0) {
+                ppow.add("zero_mass_transport", zero_mass_transport != 0);
+            }
+        }
+        {
+            amrex::ParmParse pp("time");
+            pp.add("fixed_dt", 0.1_rt);
+        }
+        initialize_mesh();
+        auto& pde_mgr = sim().pde_manager();
+        pde_mgr.register_icns();
+        sim().init_physics();
+        sim().init_field_boundaries();
+        auto& oceanwaves =
+            sim().physics_manager().get<kynema_sgf::ocean_waves::OceanWaves>();
+        oceanwaves.pre_init_actions();
+        auto& repo = sim().repo();
+        for (int lev = 0; lev < repo.num_active_levels(); ++lev) {
+            oceanwaves.initialize_fields(lev, mesh().Geom(lev));
+        }
+        oceanwaves.post_init_actions();
+        return bottom_row_mean_u(repo.get_field("ow_velocity"), 2.0_rt);
     }
 };
 
@@ -388,6 +433,138 @@ amrex::Real uface_bdy_error(kynema_sgf::Field& comp, kynema_sgf::Field& targ)
     return error_total;
 }
 
+void check_approx_liquid_centroid_z_velocity_in_place()
+{
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    constexpr int ngrow = 2;
+    // Several boxes in z to exercise box boundaries and ghost cells
+    amrex::BoxArray ba(amrex::Box(amrex::IntVect(0), amrex::IntVect(7, 3, 15)));
+    ba.maxSize(4);
+    const amrex::DistributionMapping dm(ba);
+    amrex::MultiFab vel(ba, dm, AMREX_SPACEDIM, ngrow + 1);
+    amrex::MultiFab orig(ba, dm, AMREX_SPACEDIM, ngrow + 1);
+    amrex::MultiFab gold(ba, dm, AMREX_SPACEDIM, ngrow + 1);
+    amrex::MultiFab vof(ba, dm, 1, ngrow);
+
+    const auto& vel_arrs = vel.arrays();
+    const auto& vof_arrs = vof.arrays();
+    amrex::ParallelFor(
+        vel, amrex::IntVect(ngrow + 1),
+        [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                vel_arrs[nbx](i, j, k, n) =
+                    (std::exp(0.2_rt * k) * (n + 1)) + (0.1_rt * i) - j;
+            }
+        });
+    // Interface spanning several stacked partial cells, varying by column
+    amrex::ParallelFor(
+        vof, amrex::IntVect(ngrow),
+        [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+            vof_arrs[nbx](i, j, k) = amrex::max<amrex::Real>(
+                0.0_rt,
+                amrex::min<amrex::Real>(
+                    1.0_rt, (0.3_rt * (8 - k)) + (0.1_rt * (i + j) / 10.0_rt)));
+        });
+    amrex::Gpu::streamSynchronize();
+    amrex::MultiFab::Copy(orig, vel, 0, 0, AMREX_SPACEDIM, ngrow + 1);
+
+    // Reference from unmodified values
+    const auto& orig_arrs = orig.const_arrays();
+    const auto& gold_arrs = gold.arrays();
+    amrex::ParallelFor(
+        gold, amrex::IntVect(ngrow),
+        [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+            const amrex::Real vf = vof_arrs[nbx](i, j, k);
+            const bool partial = vf > kynema_sgf::constants::VOF_TOL &&
+                                 vf <= 1.0_rt - kynema_sgf::constants::VOF_TOL;
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                gold_arrs[nbx](i, j, k, n) =
+                    partial ? kynema_sgf::ocean_waves::utils::
+                                  approx_liquid_centroid_z_interp(
+                                      vf, orig_arrs[nbx](i, j, k - 1, n),
+                                      orig_arrs[nbx](i, j, k, n))
+                            : orig_arrs[nbx](i, j, k, n);
+            }
+        });
+    amrex::Gpu::streamSynchronize();
+
+    kynema_sgf::ocean_waves::relaxation_zones::
+        approx_liquid_centroid_z_velocity(vel, vof, ngrow);
+
+    // Confirm the test exercises changes
+    amrex::MultiFab diff(ba, dm, AMREX_SPACEDIM, ngrow + 1);
+    amrex::MultiFab::Copy(diff, vel, 0, 0, AMREX_SPACEDIM, ngrow + 1);
+    amrex::MultiFab::Subtract(diff, orig, 0, 0, AMREX_SPACEDIM, ngrow + 1);
+    EXPECT_GT(diff.norm0(0, ngrow), 0.1_rt);
+    // Matches reference everywhere it is applied, including ghosts
+    amrex::MultiFab::Copy(diff, vel, 0, 0, AMREX_SPACEDIM, ngrow);
+    amrex::MultiFab::Subtract(diff, gold, 0, 0, AMREX_SPACEDIM, ngrow);
+    for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+        EXPECT_NEAR(diff.norm0(n, ngrow), 0.0_rt, tol);
+    }
+}
+
+void check_w2a_secondary_velocity(kynema_sgf::CFDSim& sim, bool multiphase)
+{
+    auto& repo = sim.repo();
+    auto& levelset = repo.declare_cc_field("ow_levelset", 1, 3);
+    auto& vof = repo.declare_cc_field("ow_vof", 1, 2);
+    auto& velocity = repo.declare_cc_field("ow_velocity", AMREX_SPACEDIM, 3);
+    const auto plo = sim.mesh().Geom(0).ProbLoArray();
+    const auto dx = sim.mesh().Geom(0).CellSizeArray();
+    const auto& phi_arr = levelset(0).arrays();
+    const auto& vel_arr = velocity(0).arrays();
+    amrex::ParallelFor(
+        velocity(0), amrex::IntVect(3),
+        [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+            const amrex::Real z = plo[2] + ((k + 0.5_rt) * dx[2]);
+            phi_arr[nbx](i, j, k) = 0.03125_rt - z;
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                vel_arr[nbx](i, j, k, n) = (n + 1) * z;
+            }
+        });
+    amrex::Gpu::streamSynchronize();
+    amrex::MultiFab original(
+        velocity(0).boxArray(), velocity(0).DistributionMap(), AMREX_SPACEDIM,
+        3);
+    amrex::MultiFab::Copy(original, velocity(0), 0, 0, AMREX_SPACEDIM, 3);
+    vof.setVal(-1.0_rt);
+
+    kynema_sgf::ocean_waves::W2AWaves::DataType data(sim, "test", 0);
+    data.meta().has_beach = false;
+    kynema_sgf::ocean_waves::ops::UpdateTargetFieldsSecondaryOp<
+        kynema_sgf::ocean_waves::W2AWaves>()(data);
+
+    const amrex::Real fraction = utils::field_probe(vof, 0, 0, 0, 8);
+    ASSERT_GT(fraction, 0.0_rt);
+    ASSERT_LT(fraction, 1.0_rt);
+    EXPECT_NEAR(utils::field_probe(vof, 0, 0, 0, 7), 1.0_rt, 1.0e-12_rt);
+    EXPECT_NEAR(utils::field_probe(vof, 0, 0, 0, 9), 0.0_rt, 1.0e-12_rt);
+    const amrex::Real z_center = plo[2] + (8.5_rt * dx[2]);
+    const amrex::Real z_expected =
+        multiphase ? z_center - (0.5_rt * (1.0_rt - fraction) * dx[2])
+                   : z_center;
+    for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+        EXPECT_NEAR(
+            utils::field_probe(velocity, 0, 0, 0, 8, n), (n + 1) * z_expected,
+            1.0e-12_rt);
+        EXPECT_NEAR(
+            utils::field_probe(velocity, 0, 0, 0, 7, n),
+            (n + 1) * (plo[2] + 7.5_rt * dx[2]), 1.0e-12_rt);
+        EXPECT_NEAR(
+            utils::field_probe(velocity, 0, 0, 0, 9, n),
+            (n + 1) * (plo[2] + 9.5_rt * dx[2]), 1.0e-12_rt);
+    }
+    if (!multiphase) {
+        amrex::MultiFab::Subtract(
+            original, velocity(0), 0, 0, AMREX_SPACEDIM, 3);
+        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+            EXPECT_EQ(original.norm0(n, 3), 0.0_rt);
+        }
+    }
+}
+
 // Gas cell position in x-low ghost column (i = -1): 1 = first gas cell above
 // target liquid, 2 = second, 3 = other gas, 0 = liquid or undetermined (column
 // below not in box)
@@ -566,6 +743,51 @@ std::pair<amrex::Real, amrex::Real> linear_target_velocity_check(
     amrex::ParallelDescriptor::ReduceRealMax(err_max);
     amrex::ParallelDescriptor::ReduceRealSum(n_surface);
     return {err_max, n_surface};
+}
+
+// Bottom-row mean of x target velocity (valid cells, x < x_max)
+amrex::Real
+bottom_row_mean_u(kynema_sgf::Field& ow_vel, const amrex::Real x_max)
+{
+    amrex::Real sum = 0.0_rt;
+    amrex::Real count = 0.0_rt;
+    const auto& geom = ow_vel.repo().mesh().Geom();
+    for (int lev = 0; lev < ow_vel.repo().num_active_levels(); ++lev) {
+        const auto problo = geom[lev].ProbLoArray();
+        const auto dx = geom[lev].CellSizeArray();
+        const int klo = geom[lev].Domain().smallEnd(2);
+        sum += amrex::ReduceSum(
+            ow_vel(lev), 0,
+            [=] AMREX_GPU_HOST_DEVICE(
+                amrex::Box const& bx,
+                amrex::Array4<amrex::Real const> const& v) -> amrex::Real {
+                amrex::Real s0 = 0.0_rt;
+                amrex::Loop(bx, [=, &s0](int i, int j, int k) {
+                    const amrex::Real x = problo[0] + ((i + 0.5_rt) * dx[0]);
+                    if (k == klo && x < x_max) {
+                        s0 += v(i, j, k, 0);
+                    }
+                });
+                return s0;
+            });
+        count += amrex::ReduceSum(
+            ow_vel(lev), 0,
+            [=] AMREX_GPU_HOST_DEVICE(
+                amrex::Box const& bx,
+                amrex::Array4<amrex::Real const> const& /*v*/) -> amrex::Real {
+                amrex::Real n = 0.0_rt;
+                amrex::Loop(bx, [=, &n](int i, int /*j*/, int k) {
+                    const amrex::Real x = problo[0] + ((i + 0.5_rt) * dx[0]);
+                    if (k == klo && x < x_max) {
+                        n += 1.0_rt;
+                    }
+                });
+                return n;
+            });
+    }
+    amrex::ParallelDescriptor::ReduceRealSum(sum);
+    amrex::ParallelDescriptor::ReduceRealSum(count);
+    return sum / count;
 }
 
 } // namespace
@@ -818,6 +1040,30 @@ TEST_F(OceanWavesOpTest, set_inflow_sibling)
     EXPECT_NEAR(error_total, 0.0_rt, tol);
 }
 
+TEST_F(OceanWavesOpTest, approx_liquid_centroid_z_velocity_in_place)
+{
+    check_approx_liquid_centroid_z_velocity_in_place();
+}
+
+TEST_F(OceanWavesOpTest, w2a_secondary_preserves_single_phase_velocity)
+{
+    populate_parameters();
+    initialize_mesh();
+    ASSERT_FALSE(sim().physics_manager().contains("MultiPhase"));
+    ASSERT_FALSE(sim().repo().field_exists("vof"));
+    check_w2a_secondary_velocity(sim(), false);
+}
+
+TEST_F(OceanWavesOpTest, w2a_secondary_adjusts_multiphase_velocity)
+{
+    populate_parameters();
+    initialize_mesh();
+    sim().pde_manager().register_icns();
+    sim().physics_manager().create("MultiPhase", sim());
+    ASSERT_TRUE(sim().repo().field_exists("vof"));
+    check_w2a_secondary_velocity(sim(), true);
+}
+
 TEST_F(OceanWavesOpTest, boundary_fill_gas_extension)
 {
     // Zero gas velocity, wave phase with nonzero u and w at boundary: wave
@@ -883,6 +1129,8 @@ TEST_F(OceanWavesOpTest, linear_target_velocity_at_liquid_centroid)
         ppow.add("water_depth", water_depth);
         ppow.add("relax_zone_gen_length", gen_length);
         ppow.add("numerical_beach_length", beach_length);
+        // Compare with linear theory alone (no return current)
+        ppow.add("zero_mass_transport", false);
     }
     {
         amrex::ParmParse pp("time");
@@ -912,6 +1160,28 @@ TEST_F(OceanWavesOpTest, linear_target_velocity_at_liquid_centroid)
         9.81_rt, prob_lo[0] + gen_length);
     EXPECT_GT(n_surface, 0.0_rt);
     EXPECT_NEAR(err, 0.0_rt, tol);
+}
+
+TEST_F(OceanWavesOpTest, linear_zero_mass_transport_default)
+{
+    // Default: targets include return current; over whole wavelengths of bottom
+    // row the wave part averages out, leaving the current
+    constexpr amrex::Real g = 9.81_rt;
+    const amrex::Real k = 2.0_rt * std::numbers::pi_v<amrex::Real>;
+    const amrex::Real eps = k * 0.05_rt / 2.0_rt;
+    const amrex::Real expected = -0.5_rt * eps * eps *
+                                 std::sqrt(1.0_rt / std::tanh(k * 1.0_rt)) *
+                                 std::sqrt(g / (k * k * k)) / 1.0_rt;
+    const amrex::Real mean_u = linear_target_bottom_mean_u(-1);
+    EXPECT_LT(expected, -1.0e-3_rt);
+    EXPECT_NEAR(mean_u, expected, 1.0e-10_rt);
+}
+
+TEST_F(OceanWavesOpTest, linear_zero_mass_transport_off)
+{
+    // zero_mass_transport = false: no mean current
+    const amrex::Real mean_u = linear_target_bottom_mean_u(0);
+    EXPECT_NEAR(mean_u, 0.0_rt, 1.0e-10_rt);
 }
 
 } // namespace kynema_sgf_tests
