@@ -38,6 +38,11 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int terrain_blanked_cells(
     return n;
 }
 
+//! N^2 (1/s^2) at and below which long_tail_diffusivities is zero; it ramps
+//! linearly to the full value at 2 long_tail_n2_min (the same value as
+//! amrTerrain's LT_N2_MIN)
+inline constexpr amrex::Real long_tail_n2_min = 1.0e-6_rt;
+
 //! Eddy diffusivities of momentum and heat (m^2/s)
 struct EddyDiffusivities
 {
@@ -52,8 +57,20 @@ struct EddyDiffusivities
  *  Ri = N^2 / S^2, 1/l = 1/(kappa z) + 1/lambda,
  *  K_m = l^2 S / (1 + 2 b Ri / sqrt(1 + d Ri)),
  *  K_h = l^2 S / (1 + 2 b Ri sqrt(1 + d Ri)), b = 5, d = 1.
- *  Zero where N^2 <= 0, S <= 0, z <= 0 or lambda <= 0. Unlike the k-l
- *  closure it does not vanish with k or at a critical Ri.
+ *  Zero where N^2 <= long_tail_n2_min, S <= 0, z <= 0 or lambda <= 0; for
+ *  N2_0 < N^2 < 2 N2_0 (N2_0 = long_tail_n2_min) K_m and K_h are multiplied
+ *  by (N^2 - N2_0) / N2_0. Unlike the k-l closure it does not vanish with k
+ *  or at a critical Ri.
+ *
+ *  As N^2 -> 0+ the functions tend to the neutral l^2 S, so a floor that
+ *  starts at N^2 = 0 jumps from 0 to l^2 S there. In a neutral layer the
+ *  3-D potential temperature carries solver noise (|N^2| up to about
+ *  6e-7 1/s^2 in a 2 h neutral precursor), which switched the floor on and
+ *  off from cell to cell. long_tail_n2_min = 1e-6 1/s^2 (a gradient of
+ *  about 3e-5 K/m at 300 K) is above that noise and far below the
+ *  stratification of stable layers (1e-4 to 1e-3 1/s^2), where the ramp
+ *  has no effect. The ramp keeps the floor continuous, so noise above the
+ *  cutoff (finer grids) gives a small K, not l^2 S.
  *
  *  @param lambda Asymptotic mixing length (m)
  *  @param kappa von Karman constant
@@ -70,7 +87,7 @@ long_tail_diffusivities(
     const amrex::Real S) noexcept
 {
     EddyDiffusivities K;
-    if (!(lambda > 0.0_rt) || !(N2 > 0.0_rt) || !(S > 0.0_rt) ||
+    if (!(lambda > 0.0_rt) || !(N2 > long_tail_n2_min) || !(S > 0.0_rt) ||
         !(z > 0.0_rt)) {
         return K;
     }
@@ -84,7 +101,10 @@ long_tail_diffusivities(
     }
     const amrex::Real l = 1.0_rt / ((1.0_rt / (kappa * z)) + (1.0_rt / lambda));
     const amrex::Real q = std::sqrt(1.0_rt + (d * Ri));
-    const amrex::Real base = l * l * S;
+    // linear ramp from 0 at long_tail_n2_min to 1 at twice it
+    const amrex::Real ramp = amrex::min<amrex::Real>(
+        1.0_rt, (N2 - long_tail_n2_min) / long_tail_n2_min);
+    const amrex::Real base = ramp * l * l * S;
     K.Km = base / (1.0_rt + (2.0_rt * b * Ri / q));
     K.Kh = base / (1.0_rt + (2.0_rt * b * Ri * q));
     return K;

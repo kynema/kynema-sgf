@@ -1157,6 +1157,34 @@ TEST(KLAxellLongTail, diffusivities)
             30.0_rt, 0.41_rt, 0.0_rt, 1.0e-4_rt, 0.02_rt)
             .Km,
         0.0_rt);
+    // Zero at and below N^2 = 1e-6 1/s^2: as N^2 -> 0+ the functions tend to
+    // the neutral l^2 S = 13.6976 m^2/s here, which noise in a neutral layer
+    // switched on cell by cell. Between 1e-6 and 2e-6 they ramp linearly
+    // (half at 1.5e-6, values computed independently); at 2e-6 K_m is near
+    // l^2 S.
+    EXPECT_EQ(kt::long_tail_n2_min, 1.0e-6_rt);
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, 500.0_rt, 1.0e-6_rt, 0.02_rt)
+            .Km,
+        0.0_rt);
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, 500.0_rt, 6.0e-7_rt, 0.02_rt)
+            .Kh,
+        0.0_rt);
+    const amrex::Real mid_tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-12_rt;
+    const auto mid = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 500.0_rt, 1.5e-6_rt, 0.02_rt);
+    EXPECT_NEAR(mid.Km, 6.601699511042131_rt, mid_tol * 6.6_rt);
+    EXPECT_NEAR(mid.Kh, 6.600806435903735_rt, mid_tol * 6.6_rt);
+    const auto above = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 500.0_rt, 2.0e-6_rt, 0.02_rt);
+    const amrex::Real ls =
+        26.170212765957448_rt * 26.170212765957448_rt * 0.02_rt;
+    EXPECT_GT(above.Km, 0.95_rt * ls);
+    EXPECT_LT(above.Km, ls);
 }
 
 namespace {
@@ -1266,6 +1294,49 @@ TEST_F(TurbRANSTest, test_1eqKrans_long_tail_buoyancy_uses_alpha_t)
     // both branches are exercised
     EXPECT_GT(kl_heat, 0);
     EXPECT_GT(lt_heat, 0);
+}
+
+// At and below N^2 = 1e-6 1/s^2 the long tail is off: k = 0 and a gradient
+// of 1.325e-5 K/m (N^2 = 10 / 265 x 1.325e-5 = 5e-7 1/s^2, within the noise
+// of a neutral layer) give mu_t = 0, as with the long tail off; 5.3e-5 K/m
+// (N^2 = 2e-6 1/s^2) gives mu_t = rho K_m at z = 40 m (k = 2)
+TEST_F(TurbRANSTest, test_1eqKrans_long_tail_n2_cutoff)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    add_nonneutral_flux();
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+    }
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.0_rt, 1.325e-5_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    EXPECT_EQ(utils::field_max(sim().repo().get_field("mu_turb")), 0.0_rt);
+    {
+        // the heat diffusivity has no long-tail part either
+        auto& alpha = sim().repo().declare_cc_field("alpha_lt_cutoff", 1, 1, 1);
+        alpha.set_default_fillpatch_bc(sim().time());
+        alpha.setVal(0.0_rt);
+        sim().turbulence_model().update_alphaeff(alpha);
+        const amrex::Real alpha_lam =
+            (*sim().transport_model().alpha())(0).max(0);
+        EXPECT_NEAR(utils::field_max(alpha), alpha_lam, 1.0e-12_rt);
+    }
+    init_temperature_field(sim().repo().get_field("temperature"), 5.3e-5_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real z = 2.5_rt * sim().repo().mesh().Geom(0).CellSize(2);
+    const auto K = kynema_sgf::turbulence::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, z, 10.0_rt / 265.0_rt * 5.3e-5_rt, 0.01_rt);
+    EXPECT_GT(K.Km, 0.0_rt);
+    const amrex::Real tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-9_rt;
+    EXPECT_NEAR(
+        utils::field_probe(sim().repo().get_field("mu_turb"), 0, 5, 5, 2),
+        rho0 * K.Km, tol * rho0 * K.Km);
 }
 
 // Off by default: the same state gives mu_t = 0

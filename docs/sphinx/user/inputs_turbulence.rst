@@ -172,20 +172,29 @@ part is absorbed in the pressure. The model also reads
    model, so horizontal deformation lowers :math:`Ri`. :math:`\mu_t` is one
    value, so horizontal mixing is raised with vertical mixing. The raised
    :math:`\mu_t` and heat diffusivity enter the shear and buoyancy
-   production of :math:`k`, so the floor feeds :math:`k`. The floor is the
-   neutral :math:`l^2 S` as :math:`N^2 \to 0^+` and zero for
-   :math:`N^2 \le 0`. Above :math:`Ri \approx 0.5` the heat flux
-   :math:`K_h N^2` falls as :math:`N^2` grows, a property of these functions
+   production of :math:`k`, so the floor feeds :math:`k`. The floor is zero
+   for :math:`N^2 \le N^2_0 = 10^{-6}\ \mathrm{s^{-2}}` (a gradient of
+   about :math:`3 \times 10^{-5}` K/m at 300 K) and rises linearly, by the
+   factor :math:`(N^2 - N^2_0)/N^2_0`, to the full value at
+   :math:`2 N^2_0`; stable layers (:math:`N^2` of :math:`10^{-4}` to
+   :math:`10^{-3}\ \mathrm{s^{-2}}`) are not affected. The functions tend to the neutral
+   :math:`l^2 S` as :math:`N^2 \to 0^+`, and in a neutral layer the
+   potential temperature carries solver noise (:math:`|N^2|` up to about
+   :math:`6 \times 10^{-7}\ \mathrm{s^{-2}}`); a floor starting at
+   :math:`N^2 = 0` switched on and off from cell to cell there. The ramp
+   keeps the floor continuous where noise exceeds :math:`N^2_0`. Above
+   :math:`Ri \approx 0.5` the heat flux :math:`K_h N^2` falls as :math:`N^2` grows, a property of these functions
    that can sharpen an inversion. :math:`K_m` grows faster than :math:`S`
    (:math:`d \ln K_m / d \ln S` up to 2.3), and :math:`\mu_t` is evaluated
    from the previous step's velocity, so the Crank-Nicolson diffusion of
    momentum stays stable only for :math:`K_m \Delta t / \Delta z^2` below
    about 0.2 (backward Euler: about 0.37). The terrain face stress and the
    canopy limit act after the floor and can lower :math:`\mu_t` in drag
-   cells. The same form as the
-   amrTerrain 1-D column's ``oneDSolverLongTailLength`` and ERF's
-   ``erf.rans_long_tail_length``; amrTerrain writes 30 for a stable case and
-   0 for neutral and unstable ones. 0 (default): off. Must be finite and
+   cells. The same form and cutoff as the amrTerrain 1-D column's
+   ``oneDSolverLongTailLength`` (its ``LT_N2_MIN``), and the form of ERF's
+   ``erf.rans_long_tail_length``, which has no cutoff; with ``auto``
+   amrTerrain writes the Coriolis length (97 to 100 m for the stable Reunion
+   cases) for a stable case and 0 for neutral and unstable ones. 0 (default): off. Must be finite and
    :math:`\ge 0`, and needs :input_param:`KLAxell_coeffs.legacy_alphaeff` =
    false; the run aborts otherwise.
 
