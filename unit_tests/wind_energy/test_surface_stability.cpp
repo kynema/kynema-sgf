@@ -136,17 +136,39 @@ TEST(SurfaceStability, heat_flux_stable_two_roots)
 
 TEST(SurfaceStability, heat_flux_below_critical_wind)
 {
-    // Pressel review case F1: a stable flux of -0.02 K m/s has no
-    // Monin-Obukhov solution at 3 m/s and 18.75 m. zeta is held at
-    // zeta_max = 2 and the flux is reduced, so the surface temperature stays
-    // within a few kelvin instead of -1e13 K.
+    // A stable flux of -0.02 K m/s has no Monin-Obukhov solution at 3 m/s
+    // and 18.75 m. zeta is held at zeta* = ln(zref/z0) / (2 gamma_m) = 0.523,
+    // where the flux the surface layer carries is largest, and the flux is
+    // reduced to that capacity (-0.0080 K m/s), so the surface temperature
+    // stays within a few kelvin instead of -1e13 K. Before, zeta was held at
+    // zeta_max = 2, which carried -0.0042 K m/s.
     auto p = make_params(ss::StabilityType::HEAT_FLUX);
     p.surf_temp_flux = -0.02_rt;
     const auto s = ss::solve(p, 3.0_rt, theta, 18.75_rt, z0);
-    expect_rel(s.obukhov_len, 18.75_rt / ss::zeta_max);
-    expect_rel(s.utau, 0.0807416211356_rt);
-    expect_rel(s.surf_temp_flux, -0.0041878344877_rt);
-    EXPECT_NEAR(s.surf_temp, 298.072848604_rt, temp_tol);
+    expect_rel(s.obukhov_len, 35.8249757084_rt);
+    expect_rel(s.utau, 0.156674560431_rt);
+    expect_rel(s.surf_temp_flux, -0.00800714956538_rt);
+    EXPECT_NEAR(s.surf_temp, 299.021406728_rt, temp_tol);
+}
+
+TEST(SurfaceStability, heat_flux_capacity_is_continuous)
+{
+    // Across the capacity q* of the surface layer (3 m/s at 18.75 m) u* and
+    // the flux carried are continuous, and past it the flux carried stays at
+    // q* instead of falling
+    auto p = make_params(ss::StabilityType::HEAT_FLUX);
+    const amrex::Real qstar = -0.00800714956538_rt;
+    p.surf_temp_flux = qstar * (1.0_rt - 1.0e-6_rt);
+    const auto below = ss::solve(p, 3.0_rt, theta, 18.75_rt, z0);
+    p.surf_temp_flux = qstar * (1.0_rt + 1.0e-6_rt);
+    const auto above = ss::solve(p, 3.0_rt, theta, 18.75_rt, z0);
+    EXPECT_NEAR(below.utau, above.utau, 1.0e-3_rt * above.utau);
+    EXPECT_NEAR(
+        below.surf_temp_flux, above.surf_temp_flux,
+        1.0e-3_rt * std::abs(qstar));
+    p.surf_temp_flux = 10.0_rt * qstar;
+    const auto far = ss::solve(p, 3.0_rt, theta, 18.75_rt, z0);
+    expect_rel(far.surf_temp_flux, qstar);
 }
 
 TEST(SurfaceStability, surface_temperature_decoupled)
@@ -422,6 +444,24 @@ TEST_F(SurfaceStabilityTest, require_obukhov_length)
         p.type = type;
         EXPECT_THROW(
             ss::require_obukhov_length(p, "test"), amrex::RuntimeError);
+    }
+}
+
+// KLAxell and KransAxell take the Obukhov length or the heat flux; the
+// surface-temperature inputs abort
+TEST_F(SurfaceStabilityTest, require_obukhov_length_or_heat_flux)
+{
+    auto p = make_params(ss::StabilityType::MONIN_OBUKHOV_LENGTH);
+    EXPECT_NO_THROW(ss::require_obukhov_length_or_heat_flux(p, "test"));
+    p.type = ss::StabilityType::HEAT_FLUX;
+    EXPECT_NO_THROW(ss::require_obukhov_length_or_heat_flux(p, "test"));
+    for (const auto type :
+         {ss::StabilityType::HEATING_RATE,
+          ss::StabilityType::SURFACE_TEMPERATURE}) {
+        p.type = type;
+        EXPECT_THROW(
+            ss::require_obukhov_length_or_heat_flux(p, "test"),
+            amrex::RuntimeError);
     }
 }
 

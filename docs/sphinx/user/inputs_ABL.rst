@@ -443,16 +443,30 @@ This section is for setting atmospheric boundary layer parameters.
    :math:`\zeta_{lo}` is -5 or, if larger, the value at which
    :math:`\ln(z/z_0) - \psi_h` falls to half of :math:`\ln(z/z_0)`. When there is no root
    in this range (a stable surface below the critical wind speed, or a very unstable surface
-   at low wind speed) :math:`\zeta` is held at the bound: with `heat_flux` the heat flux is
-   then reduced to the flux the bound can carry, and with the surface temperature inputs the
-   heat flux follows from the surface temperature. In the heat-flux option the requested
+   at low wind speed) :math:`\zeta` is held at a bound: for a stable `heat_flux` at
+   :math:`\zeta^* = \min(\ln(z/z_0)/(2\gamma_m), 2)`, where the flux the surface layer
+   carries, :math:`\zeta u_*^3\theta/(z\kappa g)` with
+   :math:`u_* = \kappa U/(\ln(z/z_0) - \psi_m(\zeta))`, is largest, otherwise at the end of
+   the range. With `heat_flux` the heat flux is then reduced to the flux that :math:`\zeta`
+   carries, so the flux and :math:`u_*` are continuous as the input flux crosses that
+   capacity and stay at it beyond; with the surface temperature inputs the heat flux follows
+   from the surface temperature. (Before, a stable `heat_flux` without a root was held at
+   :math:`\zeta = 2`, which carried less flux, and :math:`u_*` dropped there.) In the heat-flux option the requested
    flux is delivered in full for wind speeds of 3 m/s and above at 1.5 times the cell
    height; at 1 m/s and below a large unstable flux is reduced strongly. With `Kosovic` the near-wall RANS length scale uses the
    mean of 1/L over the terrain cells of each level (so it can differ between levels), and
    options other than the default need `TerrainDrag`. The roughness length used in the solve is
-   limited to 1/e of the reference height. The `KLAxell` model and the `KransAxell` source term take the friction
-   velocity from :input_param:`ABL.monin_obukhov_length` and the TKE boundary condition from
-   :input_param:`ABL.surface_temp_flux`, so they abort for any option other than the default.
+   limited to 1/e of the reference height. The `KLAxell` model and the `KransAxell` source term
+   accept `monin_obukhov_length` and `heat_flux` and abort for the other options. With
+   `monin_obukhov_length` they take the friction velocity from
+   :input_param:`ABL.monin_obukhov_length`. With `heat_flux`, at the terrain-drag cells
+   (:input_param:`KLAxell.terrain_face_stress`, :input_param:`KLAxell.terrain_face_heat_flux`
+   and the wall value of the TKE) they take :math:`u_*` and the heat flux from the same per-cell
+   solve; the flat wall (the bottom cells) keeps the Obukhov length, as `ABLWallFunction` does.
+   On a stable single column over a flat immersed ground (L = 100 m, 32 m cells, cooled 1-D
+   column, :input_param:`TerrainDrag.wall_treatment` ``= improved``), `heat_flux` kept the
+   first fluid cell's potential temperature within 0.03 K of the column over 2 h, against
+   0.46 K warmer with `monin_obukhov_length`.
 
 .. input_param:: ABL.terrain_aligned_profile 
 

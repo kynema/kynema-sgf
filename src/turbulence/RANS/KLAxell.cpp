@@ -9,6 +9,11 @@
 #include "AMReX_ParmParse.H"
 #include "src/utilities/math_ops.H"
 #include "src/physics/TerrainDrag.H"
+#include "src/utilities/io_utils.H"
+#include "src/utilities/linear_interpolation.H"
+#include "src/utilities/trig_ops.H"
+
+#include <algorithm>
 
 using namespace amrex::literals;
 
@@ -140,11 +145,15 @@ KLAxell<Transport>::KLAxell(CFDSim& sim)
     }
     // The friction velocity comes from ABL.monin_obukhov_length and the TKE
     // boundary condition from ABL.surface_temp_flux, both taken from the same
-    // 1-D RANS solution
+    // 1-D RANS solution. With ABL.surface_stability_type = heat_flux the
+    // terrain-drag cells (terrain_face_stress, terrain_face_heat_flux) solve
+    // the surface layer for that flux instead; the other surface types
+    // abort
     {
         const auto stability = surface_stability::parse(
             identifier(), this->m_transport.reference_temperature());
-        surface_stability::require_obukhov_length(stability, identifier());
+        surface_stability::require_obukhov_length_or_heat_flux(
+            stability, identifier());
         // The length scale uses the same ABL.kappa as the KransAxell wall
         // boundary condition; parse() aborts unless it is > 0
         m_kappa = stability.kappa;
@@ -214,6 +223,77 @@ KLAxell<Transport>::KLAxell(CFDSim& sim)
 }
 
 template <typename Transport>
+void KLAxell<Transport>::set_amrterrain_length()
+{
+    // z0 as the wall model reads it (ABLWallFunction: the aerodynamic length
+    // when the aerodynamic and thermal lengths are both given). |f| from
+    // CoriolisForcing and G from GeostrophicForcing.geostrophic_wind when
+    // those momentum sources are active; without either, l_max is its 100 m
+    // cap.
+    {
+        amrex::ParmParse pp("ABL");
+        pp.query("surface_roughness_z0", m_lscale_z0);
+        if (pp.contains("aerodynamic_roughness_length") &&
+            pp.contains("thermal_roughness_length")) {
+            pp.query("aerodynamic_roughness_length", m_lscale_z0);
+        }
+    }
+    if (!(m_lscale_z0 > 0.0_rt) || !std::isfinite(m_lscale_z0)) {
+        amrex::Abort(
+            "KLAxell: ABL.surface_roughness_z0 must be finite and > 0 for "
+            "KLAxell_coeffs.length_scale_type = amrterrain");
+    }
+    amrex::Vector<std::string> sources;
+    {
+        amrex::ParmParse pp("ICNS");
+        pp.queryarr("source_terms", sources);
+    }
+    const auto uses = [&sources](const std::string& name) {
+        return std::find(sources.begin(), sources.end(), name) != sources.end();
+    };
+    amrex::Real fcor = 0.0_rt;
+    if (uses("CoriolisForcing")) {
+        amrex::ParmParse pp("CoriolisForcing");
+        amrex::Real latitude = 0.0_rt;
+        amrex::Real period = 86164.091_rt;
+        pp.get("latitude", latitude);
+        pp.query("rotational_time_period", period);
+        fcor = 2.0_rt * utils::two_pi() / period *
+               std::sin(utils::radians(latitude));
+    }
+    amrex::Real gspeed = -1.0_rt;
+    if (uses("GeostrophicForcing")) {
+        amrex::ParmParse pp("GeostrophicForcing");
+        amrex::Vector<amrex::Real> g;
+        pp.queryarr("geostrophic_wind", g);
+        if (g.size() >= 2) {
+            gspeed = std::sqrt((g[0] * g[0]) + (g[1] * g[1]));
+        } else {
+            // e.g. GeostrophicForcing.geostrophic_wind_timetable: no single G
+            amrex::Abort(
+                "KLAxell: KLAxell_coeffs.length_scale_type = amrterrain needs "
+                "GeostrophicForcing.geostrophic_wind (a time table gives no "
+                "single G); use length_scale_type = lambda30 or a "
+                "length_scale_file");
+        }
+    }
+    constexpr amrex::Real lmax_cap = 100.0_rt;
+    m_lscale_lmax = lmax_cap;
+    if ((gspeed >= 0.0_rt) && (std::abs(fcor) > 0.0_rt)) {
+        m_lscale_lmax =
+            amrex::min(0.00027_rt * gspeed / std::abs(fcor), lmax_cap);
+    }
+    if (!(m_lscale_lmax > 0.0_rt)) {
+        amrex::Abort(
+            "KLAxell: KLAxell_coeffs.length_scale_type = amrterrain needs "
+            "GeostrophicForcing.geostrophic_wind with a horizontal speed > 0");
+    }
+    amrex::Print() << "KLAxell: amrterrain surface length scale, z0 = "
+                   << m_lscale_z0 << " m, l_max = " << m_lscale_lmax << " m"
+                   << std::endl;
+}
+
+template <typename Transport>
 void KLAxell<Transport>::parse_model_coeffs()
 {
     const std::string coeffs_dict = this->model_name() + "_coeffs";
@@ -243,6 +323,74 @@ void KLAxell<Transport>::parse_model_coeffs()
     if (!(this->m_Cb_unstable > 0.0_rt)) {
         amrex::Abort(coeffs_dict + ".Cb_unstable must be > 0");
     }
+    // Schmidt number of k: TKE diffusivity mu_t / sigma_k. 0.5 (default,
+    // 2 mu_t) keeps the earlier answers; 1.0 is Axell and Liungman (2001)
+    // and the amrTerrain 1-D column.
+    pp.query("sigma_k", m_sigma_k);
+    if (!(m_sigma_k > 0.0_rt) || !std::isfinite(m_sigma_k)) {
+        amrex::Abort(coeffs_dict + ".sigma_k must be finite and > 0");
+    }
+    // Long-tail stable mixing in stable cells (ECMWF long-tail functions),
+    // the asymptotic mixing length in m; 0 (default): off
+    pp.query("long_tail_length", m_lt_length);
+    if (!(m_lt_length >= 0.0_rt) || !std::isfinite(m_lt_length)) {
+        amrex::Abort(
+            coeffs_dict + ".long_tail_length = " + std::to_string(m_lt_length) +
+            ": must be finite and >= 0 (m)");
+    }
+    if (m_lt_length > 0.0_rt && m_legacy_alphaeff) {
+        amrex::Abort(
+            coeffs_dict + ".long_tail_length needs " + coeffs_dict +
+            ".legacy_alphaeff = false: the legacy heat diffusivity recomputes "
+            "Pr_t and would not carry the long-tail K_h");
+    }
+    // Surface length scale l_s(z), z the height above the ground
+    // (KLAxell_coeffs.length_scale_type):
+    //  amrterrain: 1/l_s^2 = 1/(kappa (z + z0))^2 + 1/l_max^2,
+    //      l_max = min(0.00027 G / |f|, 100 m): the length of the amrTerrain
+    //      1-D column;
+    //  lambda30 (default): lambda kappa z / (lambda + kappa z), lambda = 30 m,
+    //      the earlier fixed form;
+    //  table: l_s(z) from KLAxell_coeffs.length_scale_file, which selects it
+    //      by default.
+    std::string lscale_file;
+    pp.query("length_scale_file", lscale_file);
+    std::string lscale_type = lscale_file.empty() ? "lambda30" : "table";
+    pp.query("length_scale_type", lscale_type);
+    if (lscale_type == "amrterrain") {
+        m_lscale_type = LengthScaleType::amrterrain;
+    } else if (lscale_type == "lambda30") {
+        m_lscale_type = LengthScaleType::lambda30;
+    } else if (lscale_type == "table") {
+        m_lscale_type = LengthScaleType::table;
+    } else {
+        amrex::Abort(
+            coeffs_dict + ".length_scale_type = " + lscale_type +
+            ": must be amrterrain, lambda30 or table");
+    }
+    if ((m_lscale_type == LengthScaleType::table) == lscale_file.empty()) {
+        amrex::Abort(
+            coeffs_dict +
+            ".length_scale_file must be given with, and only "
+            "with, " +
+            coeffs_dict + ".length_scale_type = table");
+    }
+    if (m_lscale_type == LengthScaleType::amrterrain) {
+        set_amrterrain_length();
+    }
+    if (!lscale_file.empty()) {
+        const auto tab = ioutils::read_length_scale_table(
+            lscale_file, coeffs_dict + ".length_scale_file");
+        m_lscale_z.resize(tab.z.size());
+        m_lscale_l.resize(tab.l.size());
+        amrex::Gpu::copy(
+            amrex::Gpu::hostToDevice, tab.z.begin(), tab.z.end(),
+            m_lscale_z.begin());
+        amrex::Gpu::copy(
+            amrex::Gpu::hostToDevice, tab.l.begin(), tab.l.end(),
+            m_lscale_l.begin());
+        amrex::Gpu::streamSynchronize();
+    }
 }
 
 template <typename Transport>
@@ -251,7 +399,9 @@ TurbulenceModel::CoeffsDictType KLAxell<Transport>::model_coeffs() const
     return TurbulenceModel::CoeffsDictType{
         {"Cmu", this->m_Cmu},
         {"Cb_stable", this->m_Cb_stable},
-        {"Cb_unstable", this->m_Cb_unstable}};
+        {"Cb_unstable", this->m_Cb_unstable},
+        {"sigma_k", m_sigma_k},
+        {"long_tail_length", m_lt_length}};
 }
 
 template <typename Transport>
@@ -307,10 +457,19 @@ void KLAxell<Transport>::update_turbulent_viscosity(
     const amrex::Real Rtc = -1.0_rt;
     const amrex::Real Rtmin = -3.0_rt;
     const amrex::Real lambda = 30.0_rt;
+    // l_s from KLAxell_coeffs.length_scale_file (held at the end values
+    // outside the table), the lambda = 30 m form or the amrterrain form
+    const int nlt = static_cast<int>(m_lscale_z.size());
+    const bool lambda30 = (m_lscale_type == LengthScaleType::lambda30);
+    const amrex::Real lz0 = m_lscale_z0;
+    const amrex::Real inv_lmax2 = 1.0_rt / (m_lscale_lmax * m_lscale_lmax);
+    const amrex::Real* lt_z = m_lscale_z.data();
+    const amrex::Real* lt_l = m_lscale_l.data();
     const amrex::Real kappa = m_kappa;
     const amrex::Real surf_flux = m_surf_flux;
     const auto tiny = std::numeric_limits<amrex::Real>::epsilon();
     const amrex::Real lengthscale_switch = m_meso_sponge_start;
+    const amrex::Real lt_length = m_lt_length;
     // KLAxell.terrain_blanked_face_length: the TerrainDrag kernel below reads
     // the height of the top face of the blanked column in place of the
     // terrain height
@@ -356,7 +515,13 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                         problo[2] + ((k + 0.5_rt) * dz) - ht_arrs[nbx](i, j, k),
                         0.5_rt * dz);
                     const amrex::Real lscale_s =
-                        (lambda * kappa * z) / (lambda + kappa * z);
+                        (nlt > 0) ? interp::linear(lt_z, lt_z + nlt, lt_l, z)
+                        : lambda30
+                            ? (lambda * kappa * z) / (lambda + kappa * z)
+                            : 1.0_rt / std::sqrt(
+                                           (1.0_rt / (kappa * kappa *
+                                                      (z + lz0) * (z + lz0))) +
+                                           inv_lmax2);
                     const amrex::Real lscale_b =
                         Cb_stable *
                         std::sqrt(
@@ -427,6 +592,27 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                     // within 1% of muPrime for Rt in [-3, 100])
                     prandtl_arrs[nbx](i, j, k) =
                         (1.0_rt + 0.193_rt * Rt) / (1.0_rt + 0.0302_rt * Rt);
+                    // KLAxell_coeffs.long_tail_length: mu_t and
+                    // alpha_t = mu_t / Pr_t at least rho K_m and rho K_h, the
+                    // buoyancy production from the larger heat diffusivity
+                    if (lt_length > 0.0_rt && blank_arrs[nbx](i, j, k) == 0) {
+                        const auto fa = long_tail_diffusivities(
+                            lt_length, kappa, z, stratification,
+                            shear_prod_arrs[nbx](i, j, k));
+                        const amrex::Real rho = rho_arrs[nbx](i, j, k);
+                        const amrex::Real alpha_t = amrex::max<amrex::Real>(
+                            mu_arrs[nbx](i, j, k) / prandtl_arrs[nbx](i, j, k),
+                            rho * fa.Kh);
+                        mu_arrs[nbx](i, j, k) = amrex::max<amrex::Real>(
+                            mu_arrs[nbx](i, j, k), rho * fa.Km);
+                        if (alpha_t > 0.0_rt) {
+                            prandtl_arrs[nbx](i, j, k) =
+                                mu_arrs[nbx](i, j, k) / alpha_t;
+                        }
+                        // the heat flux of the temperature equation
+                        buoy_prod_arrs[nbx](i, j, k) =
+                            -(alpha_t / rho) * stratification;
+                    }
                     shear_prod_arrs[nbx](i, j, k) *=
                         shear_prod_arrs[nbx](i, j, k) *
                         (mu_arrs[nbx](i, j, k) / rho_arrs[nbx](i, j, k));
@@ -444,7 +630,16 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                     // Distance from the wall at prob_lo[2]
                     const amrex::Real zwall = (k + 0.5_rt) * dz;
                     const amrex::Real lscale_s =
-                        (lambda * kappa * zwall) / (lambda + kappa * zwall);
+                        (nlt > 0)
+                            ? interp::linear(lt_z, lt_z + nlt, lt_l, zwall)
+                        : lambda30
+                            ? (lambda * kappa * zwall) /
+                                  (lambda + kappa * zwall)
+                            : 1.0_rt /
+                                  std::sqrt(
+                                      (1.0_rt / (kappa * kappa * (zwall + lz0) *
+                                                 (zwall + lz0))) +
+                                      inv_lmax2);
                     const amrex::Real lscale_b =
                         Cb_stable *
                         std::sqrt(
@@ -513,6 +708,27 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                     // within 1% of muPrime for Rt in [-3, 100])
                     prandtl_arrs[nbx](i, j, k) =
                         (1.0_rt + 0.193_rt * Rt) / (1.0_rt + 0.0302_rt * Rt);
+                    // KLAxell_coeffs.long_tail_length: mu_t and
+                    // alpha_t = mu_t / Pr_t at least rho K_m and rho K_h, the
+                    // buoyancy production from the larger heat diffusivity
+                    if (lt_length > 0.0_rt) {
+                        const auto fa = long_tail_diffusivities(
+                            lt_length, kappa, zwall, stratification,
+                            shear_prod_arrs[nbx](i, j, k));
+                        const amrex::Real rho = rho_arrs[nbx](i, j, k);
+                        const amrex::Real alpha_t = amrex::max<amrex::Real>(
+                            mu_arrs[nbx](i, j, k) / prandtl_arrs[nbx](i, j, k),
+                            rho * fa.Kh);
+                        mu_arrs[nbx](i, j, k) = amrex::max<amrex::Real>(
+                            mu_arrs[nbx](i, j, k), rho * fa.Km);
+                        if (alpha_t > 0.0_rt) {
+                            prandtl_arrs[nbx](i, j, k) =
+                                mu_arrs[nbx](i, j, k) / alpha_t;
+                        }
+                        // the heat flux of the temperature equation
+                        buoy_prod_arrs[nbx](i, j, k) =
+                            -(alpha_t / rho) * stratification;
+                    }
                     shear_prod_arrs[nbx](i, j, k) *=
                         shear_prod_arrs[nbx](i, j, k) *
                         (mu_arrs[nbx](i, j, k) / rho_arrs[nbx](i, j, k));
@@ -543,7 +759,7 @@ void KLAxell<Transport>::update_turbulent_viscosity(
     // cell of its box; the fill is then repeated for the drag cells
     if (m_terrain_face_stress && has_terrain) {
         for (int lev = 0; lev < nlevels; ++lev) {
-            terrain_face_stress(lev, vel, den);
+            terrain_face_stress(lev, vel, m_temperature.state(fstate), den);
         }
         amrex::Gpu::streamSynchronize();
         mu_turb.fillpatch(this->m_sim.time().current_time());
@@ -668,11 +884,17 @@ void KLAxell<Transport>::terrain_blanked_face_height(
 //      mu_f = rho u*^2 dz / max(|U_{k+1} - U_k|, 1e-2),
 //      mu_k = max(2 mu_f - mu_{k+1}, 0),
 //  with z0 floored at 1e-4 m and psi_m = 0 unless ABL.wall_het_model = mol,
-//  as in DragForcing. The shear production of the drag cell keeps the model
-//  viscosity.
+//  as in DragForcing. With ABL.surface_stability_type = heat_flux, u* and L
+//  are solved per cell for the given flux from the wind and temperature of
+//  the cell above (surface_stability::solve, as DragForcing and
+//  DragTempForcing do). The shear production of the drag cell keeps the
+//  model viscosity.
 template <typename Transport>
 void KLAxell<Transport>::terrain_face_stress(
-    const int lev, const Field& velocity, const Field& density)
+    const int lev,
+    const Field& velocity,
+    const Field& temperature,
+    const Field& density)
 {
     const auto& repo = this->m_sim.repo();
     const amrex::Real dz = repo.mesh().Geom(lev).CellSize()[2];
@@ -684,10 +906,13 @@ void KLAxell<Transport>::terrain_face_stress(
                                       1.5_rt * dz / m_stability.obukhov_len,
                                       m_stability.beta_m, m_stability.gamma_m)
                                 : 0.0_rt;
+    const auto stability = m_stability;
+    const bool local = stability.is_local();
     auto& mu_turb = this->mu_turb();
     const auto& mu_arrs = mu_turb(lev).arrays();
     const auto& rho_arrs = density(lev).const_arrays();
     const auto& v_arrs = velocity(lev).const_arrays();
+    const auto& t_arrs = temperature(lev).const_arrays();
     const auto& drag_arrs =
         repo.get_int_field("terrain_drag")(lev).const_arrays();
     const auto& z0_arrs = repo.get_field("terrainz0")(lev).const_arrays();
@@ -704,7 +929,11 @@ void KLAxell<Transport>::terrain_face_stress(
                 (v(i, j, k + 1, 0) * v(i, j, k + 1, 0)) +
                 (v(i, j, k + 1, 1) * v(i, j, k + 1, 1)));
             const amrex::Real us =
-                kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
+                local ? surface_stability::solve(
+                            stability, mref, t_arrs[nbx](i, j, k + 1),
+                            1.5_rt * dz, z0)
+                            .utau
+                      : kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
             const amrex::Real du = v(i, j, k + 1, 0) - v(i, j, k, 0);
             const amrex::Real dv = v(i, j, k + 1, 1) - v(i, j, k, 1);
             const amrex::Real dM = amrex::max<amrex::Real>(
@@ -819,6 +1048,10 @@ void KLAxell<Transport>::update_alphaeff(Field& alphaeff)
 //      theta* = theta_k u*^2 / (kappa g L),   q = -u* theta*,
 //      alpha_f = rho q dz / (theta_k - theta_{k+1}),
 //      alpha_k = max(2 alpha_f - alpha_{k+1}, alpha_lam).
+//  With ABL.surface_stability_type = heat_flux, u* and q are those of the
+//  surface layer solved per cell for the given flux (surface_stability::solve
+//  from the cell above, as in DragTempForcing): q is the input flux, or the
+//  flux the stable bound zeta = 2 can carry where the wind is too weak for it.
 //  Left unchanged where the difference is below 1e-4 K or runs against the
 //  flux (q (theta_k - theta_{k+1}) <= 0). Called after the fill of alphaeff,
 //  since alpha_{k+1} is a ghost cell when the drag cell is the top cell of
@@ -845,8 +1078,13 @@ void KLAxell<Transport>::terrain_face_heat_flux(
     const amrex::Real min_z0 = 1.0e-4_rt;
     const amrex::Real L = m_stability.obukhov_len;
     const amrex::Real gmod = m_stability.gravity;
-    const amrex::Real psi_ref = surface_stability::psi_m(
-        1.5_rt * dz / L, m_stability.beta_m, m_stability.gamma_m);
+    const auto stability = m_stability;
+    const bool local = stability.is_local();
+    // Only the Obukhov-length input has a fixed L
+    const amrex::Real psi_ref =
+        local ? 0.0_rt
+              : surface_stability::psi_m(
+                    1.5_rt * dz / L, m_stability.beta_m, m_stability.gamma_m);
     const auto& alpha_arrs = alphaeff(lev).arrays();
     const auto& lam_arrs = lam_alpha(lev).const_arrays();
     const auto& v_arrs = m_vel(lev).const_arrays();
@@ -868,11 +1106,19 @@ void KLAxell<Transport>::terrain_face_heat_flux(
             const amrex::Real mref = std::sqrt(
                 (v(i, j, k + 1, 0) * v(i, j, k + 1, 0)) +
                 (v(i, j, k + 1, 1) * v(i, j, k + 1, 1)));
-            const amrex::Real us =
-                kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
-            const amrex::Real ts = t(i, j, k) * us * us / (kappa * gmod * L);
             // Upward heat flux, positive when the surface heats the air
-            const amrex::Real q = -us * ts;
+            amrex::Real q = 0.0_rt;
+            if (local) {
+                q = surface_stability::solve(
+                        stability, mref, t(i, j, k + 1), 1.5_rt * dz, z0)
+                        .surf_temp_flux;
+            } else {
+                const amrex::Real us =
+                    kappa * mref / (std::log(1.5_rt * dz / z0) - psi_ref);
+                const amrex::Real ts =
+                    t(i, j, k) * us * us / (kappa * gmod * L);
+                q = -us * ts;
+            }
             // Down-gradient: the flux runs from the drag cell up
             const amrex::Real dth = t(i, j, k) - t(i, j, k + 1);
             if ((q * dth <= 0.0_rt) || (std::abs(dth) < 1.0e-4_rt)) {
@@ -895,7 +1141,8 @@ void KLAxell<Transport>::update_scalar_diff(
         auto& mu_turb = this->mu_turb();
         deff.setVal(0.0_rt);
         field_ops::saxpy(
-            deff, 2.0_rt, mu_turb, 0, 0, deff.num_comp(), deff.num_grow());
+            deff, 1.0_rt / m_sigma_k, mu_turb, 0, 0, deff.num_comp(),
+            deff.num_grow());
     } else {
         amrex::Abort(
             "KLAxell:update_scalar_diff not implemented for field " + name);

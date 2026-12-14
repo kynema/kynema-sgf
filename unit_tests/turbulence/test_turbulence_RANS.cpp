@@ -5,6 +5,7 @@
 #include "src/utilities/math_ops.H"
 #include "src/equation_systems/tke/source_terms/KransAxell.H"
 #include "src/utilities/constants.H"
+#include "src/turbulence/RANS/KLAxell.H"
 #include <array>
 #include <fstream>
 #include <type_traits>
@@ -510,6 +511,180 @@ TEST_F(TurbRANSTest, test_1eqKrans_shared_cmu_kappa)
     }
 }
 
+// KLAxell_coeffs.length_scale_file on flat ground: the table is read at the
+// distance from the wall at prob_lo[2] (100 m), not at z, and is held at its
+// end value above the table.
+TEST_F(TurbRANSTest, test_1eqKrans_length_scale_file)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    const amrex::Real zlo = 100.0_rt;
+    const std::string fname = "klaxell_flat_lscale.info";
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::ofstream os(fname);
+        os << "0 2\n50 4\n200 7\n";
+    }
+    amrex::ParallelDescriptor::Barrier();
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("length_scale_file", fname);
+    }
+    populate_parameters();
+    {
+        amrex::ParmParse pp("geometry");
+        amrex::Vector<amrex::Real> problo{{0.0_rt, 0.0_rt, zlo}};
+        amrex::Vector<amrex::Real> probhi{
+            {1024.0_rt, 1024.0_rt, zlo + 1024.0_rt}};
+        pp.addarr("prob_lo", problo);
+        pp.addarr("prob_hi", probhi);
+    }
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.1_rt, 0.0_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const auto& tlscale = sim().repo().get_field("turb_lscale");
+    const amrex::Real dz = 16.0_rt;
+    const auto table = [](const amrex::Real z) {
+        return (z < 50.0_rt)    ? 2.0_rt + (2.0_rt * z / 50.0_rt)
+               : (z < 200.0_rt) ? 4.0_rt + (3.0_rt * (z - 50.0_rt) / 150.0_rt)
+                                : 7.0_rt;
+    };
+    for (int k : {0, 2, 5, 12, 20}) {
+        const amrex::Real l = table((k + 0.5_rt) * dz);
+        EXPECT_NEAR(utils::field_probe(tlscale, 0, 5, 5, k), l, rtol * l);
+    }
+    amrex::ParallelDescriptor::Barrier();
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::remove(fname.c_str());
+    }
+}
+
+// The default surface length is the amrTerrain 1-D column's:
+// 1/l^2 = 1/(kappa (z + z0))^2 + 1/l_max^2 with l_max = 0.00027 G / |f|
+// (G = 10 m/s at 45 deg: l_max = 26.18 m), below the 100 m cap
+TEST_F(TurbRANSTest, test_1eqKrans_amrterrain_length)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("length_scale_type", (std::string) "amrterrain");
+    }
+    {
+        amrex::ParmParse pp("ICNS");
+        amrex::Vector<std::string> src{"CoriolisForcing", "GeostrophicForcing"};
+        pp.addarr("source_terms", src);
+    }
+    {
+        amrex::ParmParse pp("CoriolisForcing");
+        pp.add("latitude", 45.0_rt);
+    }
+    {
+        amrex::ParmParse pp("GeostrophicForcing");
+        amrex::Vector<amrex::Real> g{6.0_rt, 8.0_rt, 0.0_rt};
+        pp.addarr("geostrophic_wind", g);
+    }
+    {
+        amrex::ParmParse pp("ABL");
+        pp.add("surface_roughness_z0", 0.2_rt);
+    }
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.1_rt, 0.0_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const auto& tlscale = sim().repo().get_field("turb_lscale");
+    const amrex::Real kappa = 0.41_rt;
+    const amrex::Real z0 = 0.2_rt;
+    const amrex::Real fcor = 2.0_rt * 2.0_rt * M_PI / 86164.091_rt *
+                             std::sin(45.0_rt * M_PI / 180.0_rt);
+    const amrex::Real lmax = 0.00027_rt * 10.0_rt / fcor;
+    EXPECT_NEAR(lmax, 26.18_rt, 0.01_rt);
+    const amrex::Real dz = 16.0_rt;
+    for (int k : {0, 2, 5, 20}) {
+        const amrex::Real z = (k + 0.5_rt) * dz;
+        const amrex::Real lt = kappa * (z + z0);
+        const amrex::Real l =
+            1.0_rt / std::sqrt((1.0_rt / (lt * lt)) + (1.0_rt / (lmax * lmax)));
+        EXPECT_NEAR(utils::field_probe(tlscale, 0, 5, 5, k), l, rtol * l);
+    }
+}
+
+// Without CoriolisForcing and GeostrophicForcing, l_max is the 100 m cap
+TEST_F(TurbRANSTest, test_1eqKrans_amrterrain_length_cap)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("length_scale_type", (std::string) "amrterrain");
+    }
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.1_rt, 0.0_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const auto& tlscale = sim().repo().get_field("turb_lscale");
+    const amrex::Real kappa = 0.41_rt;
+    const amrex::Real z0 = 0.1_rt;
+    const amrex::Real lmax = 100.0_rt;
+    const amrex::Real dz = 16.0_rt;
+    for (int k : {0, 5, 40}) {
+        const amrex::Real z = (k + 0.5_rt) * dz;
+        const amrex::Real lt = kappa * (z + z0);
+        const amrex::Real l =
+            1.0_rt / std::sqrt((1.0_rt / (lt * lt)) + (1.0_rt / (lmax * lmax)));
+        EXPECT_NEAR(utils::field_probe(tlscale, 0, 5, 5, k), l, rtol * l);
+    }
+}
+
+// The TKE diffusivity is mu_t / sigma_k
+static void
+check_tke_diffusivity(kynema_sgf::CFDSim& sim, const amrex::Real sigma_k)
+{
+    sim.turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    auto& repo = sim.repo();
+    auto& deff = repo.declare_field("tke_deff_test", 1, 1, 1);
+    deff.setVal(-1.0_rt);
+    sim.turbulence_model().update_scalar_diff(deff, "tke");
+    const auto& mut = repo.get_field("mu_turb");
+    for (int k : {0, 5, 20}) {
+        const amrex::Real m = utils::field_probe(mut, 0, 5, 5, k);
+        EXPECT_GT(m, 0.0_rt);
+        EXPECT_NEAR(
+            utils::field_probe(deff, 0, 5, 5, k), m / sigma_k,
+            rtol * m / sigma_k);
+    }
+}
+
+// Default sigma_k = 0.5: the earlier TKE diffusivity 2 mu_t
+TEST_F(TurbRANSTest, test_1eqKrans_sigma_k_default)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.1_rt, 0.0_rt);
+    check_tke_diffusivity(sim(), 0.5_rt);
+}
+
+// KLAxell_coeffs.sigma_k = 1.0 (Axell and Liungman 2001): the diffusivity is
+// mu_t
+TEST_F(TurbRANSTest, test_1eqKrans_sigma_k_axell)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("sigma_k", 1.0_rt);
+    }
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.1_rt, 0.0_rt);
+    check_tke_diffusivity(sim(), 1.0_rt);
+}
+
 // The flat-ground length scale and the wall value of k are measured from
 // prob_lo[2], not from z = 0
 TEST_F(TurbRANSTest, test_1eqKrans_wall_distance_problo)
@@ -925,6 +1100,257 @@ TEST_F(TurbRANSTest, test_1eqKrans_production_per_unit_mass)
     EXPECT_NEAR(err[0], 0.0_rt, tol);
     EXPECT_NEAR(err[1], 0.0_rt, tol);
     EXPECT_NEAR(err[2], 0.0_rt, tol);
+}
+
+// ECMWF long-tail functions (IFS documentation Part IV, Cy50r1 Eqs. 3.55,
+// 3.57; b = 5, d = 1), values computed independently: Ri = 1e-4 / 0.02^2 =
+// 0.25, lambda = 30 m, z = 500 m: l = 1 / (1 / 205 + 1 / 30) = 26.1702 m,
+// f_m = 1 / (1 + 2.5 / sqrt(1.25)), f_h = 1 / (1 + 2.5 sqrt(1.25)); the same
+// values as amrTerrain's amr1D test_long_tail_published_values
+TEST(KLAxellLongTail, diffusivities)
+{
+    namespace kt = kynema_sgf::turbulence;
+    const amrex::Real tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-5_rt : 1.0e-12_rt;
+    const auto K = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 500.0_rt, 1.0e-4_rt, 0.02_rt);
+    EXPECT_NEAR(K.Km, 4.232791405974268_rt, tol * 4.232791405974268_rt);
+    EXPECT_NEAR(K.Kh, 3.6093001410566976_rt, tol * 3.6093001410566976_rt);
+    // Mixing length: kappa z near the ground (z = 1 m: l = 0.41 / (1 +
+    // 0.41 / 30)), lambda far above it (z = 1e6 m)
+    const auto Kg = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 1.0_rt, 1.0e-4_rt, 0.02_rt);
+    const amrex::Real lg = 0.41 / (1.0 + (0.41 / 30.0));
+    EXPECT_NEAR(
+        Kg.Km / K.Km, (lg / 26.170212765957448) * (lg / 26.170212765957448),
+        1.0e-6_rt);
+    const auto Kf = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 1.0e6_rt, 1.0e-4_rt, 0.02_rt);
+    EXPECT_NEAR(
+        Kf.Km / K.Km, (30.0 / 26.170212765957448) * (30.0 / 26.170212765957448),
+        1.0e-3_rt);
+    // Tails: f_m ~ Ri^(-1/2), f_h ~ Ri^(-3/2) (Ri = 400 and 1600)
+    const auto a = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 500.0_rt, 0.16_rt, 0.02_rt);
+    const auto b = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 500.0_rt, 0.64_rt, 0.02_rt);
+    EXPECT_NEAR(b.Km / a.Km, 0.5_rt, 1.0e-3_rt);
+    EXPECT_NEAR(b.Kh / a.Kh, 0.125_rt, 1.0e-3_rt);
+    // Zero when off, unstable, without shear or at the ground
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            0.0_rt, 0.41_rt, 500.0_rt, 1.0e-4_rt, 0.02_rt)
+            .Km,
+        0.0_rt);
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, 500.0_rt, -1.0e-4_rt, 0.02_rt)
+            .Km,
+        0.0_rt);
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, 500.0_rt, 1.0e-4_rt, 0.0_rt)
+            .Km,
+        0.0_rt);
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, 0.0_rt, 1.0e-4_rt, 0.02_rt)
+            .Km,
+        0.0_rt);
+    // Zero at and below N^2 = 1e-6 1/s^2: as N^2 -> 0+ the functions tend to
+    // the neutral l^2 S = 13.6976 m^2/s here, which noise in a neutral layer
+    // switched on cell by cell. Between 1e-6 and 2e-6 they ramp linearly
+    // (half at 1.5e-6, values computed independently); at 2e-6 K_m is near
+    // l^2 S.
+    EXPECT_EQ(kt::long_tail_n2_min, 1.0e-6_rt);
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, 500.0_rt, 1.0e-6_rt, 0.02_rt)
+            .Km,
+        0.0_rt);
+    EXPECT_EQ(
+        kt::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, 500.0_rt, 6.0e-7_rt, 0.02_rt)
+            .Kh,
+        0.0_rt);
+    const amrex::Real mid_tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-12_rt;
+    const auto mid = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 500.0_rt, 1.5e-6_rt, 0.02_rt);
+    EXPECT_NEAR(mid.Km, 6.601699511042131_rt, mid_tol * 6.6_rt);
+    EXPECT_NEAR(mid.Kh, 6.600806435903735_rt, mid_tol * 6.6_rt);
+    const auto above = kt::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, 500.0_rt, 2.0e-6_rt, 0.02_rt);
+    const amrex::Real ls =
+        26.170212765957448_rt * 26.170212765957448_rt * 0.02_rt;
+    EXPECT_GT(above.Km, 0.95_rt * ls);
+    EXPECT_LT(above.Km, ls);
+}
+
+namespace {
+// k = 0, a stable gradient of 0.0005 K/m (N^2 = 10 / 265 x 0.0005) and a
+// shear of 0.01 1/s (Ri = 0.1887): the k-l closure gives mu_t = 0, so mu_t,
+// alpha_t and the buoyancy production are the long-tail values
+void check_long_tail(
+    kynema_sgf::CFDSim& sim,
+    const amrex::Real rho0,
+    const int k,
+    const amrex::Real Km,
+    const amrex::Real Kh)
+{
+    const amrex::Real N2 = 10.0_rt / 265.0_rt * 0.0005_rt;
+    const amrex::Real tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-9_rt;
+    auto& repo = sim.repo();
+    EXPECT_NEAR(
+        utils::field_probe(repo.get_field("mu_turb"), 0, 5, 5, k), rho0 * Km,
+        tol * rho0 * Km);
+    EXPECT_NEAR(
+        utils::field_probe(repo.get_field("buoy_prod"), 0, 5, 5, k), -Kh * N2,
+        tol * Kh * N2);
+    auto& alpha =
+        repo.declare_cc_field("alpha_lt_test_" + std::to_string(k), 1, 1, 1);
+    alpha.set_default_fillpatch_bc(sim.time());
+    alpha.setVal(0.0_rt);
+    sim.turbulence_model().update_alphaeff(alpha);
+    const amrex::Real alpha_lam = (*sim.transport_model().alpha())(0).max(0);
+    EXPECT_NEAR(
+        utils::field_probe(alpha, 0, 5, 5, k) - alpha_lam, rho0 * Kh,
+        tol * rho0 * Kh);
+}
+} // namespace
+
+// KLAxell_coeffs.long_tail_length = 30 m. Expected values from the
+// published coefficients, computed independently, at z = 40 m and 648 m
+TEST_F(TurbRANSTest, test_1eqKrans_long_tail)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    add_nonneutral_flux();
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+    }
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.0_rt, 0.0005_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    check_long_tail(
+        sim(), rho0, 2, 0.41175536797868695_rt, 0.36777642083689993_rt);
+    check_long_tail(
+        sim(), rho0, 40, 2.6611010161777418_rt, 2.376872976834987_rt);
+}
+
+// With k > 0 the k-l closure wins in some cells and the long tail in others,
+// for mu_t and alpha_t separately. In every cell mu_t >= rho K_m,
+// alpha_t >= rho K_h, and the buoyancy production of k is the heat flux of the
+// temperature equation, -alpha_t / rho N^2
+TEST_F(TurbRANSTest, test_1eqKrans_long_tail_buoyancy_uses_alpha_t)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    add_nonneutral_flux();
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+    }
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 4.0e-2_rt, 0.0005_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    auto& repo = sim().repo();
+    auto& alpha = repo.declare_cc_field("alpha_lt_mixed", 1, 1, 1);
+    alpha.set_default_fillpatch_bc(sim().time());
+    alpha.setVal(0.0_rt);
+    sim().turbulence_model().update_alphaeff(alpha);
+    const amrex::Real alpha_lam = (*sim().transport_model().alpha())(0).max(0);
+    const amrex::Real N2 = 10.0_rt / 265.0_rt * 0.0005_rt;
+    const amrex::Real tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-9_rt;
+    const int nz = repo.mesh().Geom(0).Domain().length(2);
+    int kl_heat = 0;
+    int lt_heat = 0;
+    for (int k = 1; k < nz - 1; ++k) {
+        const amrex::Real mu =
+            utils::field_probe(repo.get_field("mu_turb"), 0, 5, 5, k);
+        const amrex::Real at =
+            utils::field_probe(alpha, 0, 5, 5, k) - alpha_lam;
+        const amrex::Real bp =
+            utils::field_probe(repo.get_field("buoy_prod"), 0, 5, 5, k);
+        const amrex::Real z = (k + 0.5_rt) * repo.mesh().Geom(0).CellSize(2);
+        const auto K = kynema_sgf::turbulence::long_tail_diffusivities(
+            30.0_rt, 0.41_rt, z, N2, 0.01_rt);
+        EXPECT_GE(mu, rho0 * K.Km * (1.0_rt - tol));
+        EXPECT_GE(at, rho0 * K.Kh * (1.0_rt - tol));
+        EXPECT_NEAR(bp, -at / rho0 * N2, tol * at / rho0 * N2);
+        if (at > rho0 * K.Kh * (1.0_rt + 1.0e-6_rt)) {
+            ++kl_heat;
+        } else {
+            ++lt_heat;
+        }
+    }
+    // both branches are exercised
+    EXPECT_GT(kl_heat, 0);
+    EXPECT_GT(lt_heat, 0);
+}
+
+// At and below N^2 = 1e-6 1/s^2 the long tail is off: k = 0 and a gradient
+// of 1.325e-5 K/m (N^2 = 10 / 265 x 1.325e-5 = 5e-7 1/s^2, within the noise
+// of a neutral layer) give mu_t = 0, as with the long tail off; 5.3e-5 K/m
+// (N^2 = 2e-6 1/s^2) gives mu_t = rho K_m at z = 40 m (k = 2)
+TEST_F(TurbRANSTest, test_1eqKrans_long_tail_n2_cutoff)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    add_nonneutral_flux();
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+    }
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.0_rt, 1.325e-5_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    EXPECT_EQ(utils::field_max(sim().repo().get_field("mu_turb")), 0.0_rt);
+    {
+        // the heat diffusivity has no long-tail part either
+        auto& alpha = sim().repo().declare_cc_field("alpha_lt_cutoff", 1, 1, 1);
+        alpha.set_default_fillpatch_bc(sim().time());
+        alpha.setVal(0.0_rt);
+        sim().turbulence_model().update_alphaeff(alpha);
+        const amrex::Real alpha_lam =
+            (*sim().transport_model().alpha())(0).max(0);
+        EXPECT_NEAR(utils::field_max(alpha), alpha_lam, 1.0e-12_rt);
+    }
+    init_temperature_field(sim().repo().get_field("temperature"), 5.3e-5_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real z = 2.5_rt * sim().repo().mesh().Geom(0).CellSize(2);
+    const auto K = kynema_sgf::turbulence::long_tail_diffusivities(
+        30.0_rt, 0.41_rt, z, 10.0_rt / 265.0_rt * 5.3e-5_rt, 0.01_rt);
+    EXPECT_GT(K.Km, 0.0_rt);
+    const amrex::Real tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-9_rt;
+    EXPECT_NEAR(
+        utils::field_probe(sim().repo().get_field("mu_turb"), 0, 5, 5, 2),
+        rho0 * K.Km, tol * rho0 * K.Km);
+}
+
+// Off by default: the same state gives mu_t = 0
+TEST_F(TurbRANSTest, test_1eqKrans_long_tail_off)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    add_nonneutral_flux();
+    populate_parameters();
+    initialize_mesh();
+    setup_klaxell(sim(), rho0, 0.0_rt, 0.0005_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    EXPECT_EQ(utils::field_max(sim().repo().get_field("mu_turb")), 0.0_rt);
 }
 
 } // namespace kynema_sgf_tests

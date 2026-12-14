@@ -64,7 +64,7 @@ private:
     bool m_sponge_east{false};
     bool m_sponge_south{false};
     bool m_sponge_north{false};
-    //! Surface-layer stability inputs; only the Obukhov length is supported
+    //! Surface-layer stability inputs: the Obukhov length or the heat flux
     surface_stability::StabilityParams m_stability;
     //! Canopy TKE source inputs (ForestDrag.canopy_tke and coefficients)
     forestdrag::CanopyTurbulence m_canopy;

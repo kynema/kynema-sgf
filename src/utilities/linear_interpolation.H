@@ -30,7 +30,9 @@ check_bounds(const It begin, const It end, const T& x)
     if ((sz < 2) || (x < *begin)) {
         return Index{.idx = 0, .lim = Limits::LOWLIM};
     }
-    if (x > *(begin + (sz - 1))) {
+    // !(x <= last) rather than x > last: a NaN x is held at the last value
+    // instead of reaching the bisection, which would read past the end
+    if (!(x <= *(begin + (sz - 1)))) {
         return Index{.idx = sz - 1, .lim = Limits::UPLIM};
     }
 

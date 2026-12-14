@@ -1,6 +1,10 @@
 #include <fstream>
+#include <cmath>
+#include <sstream>
 
 #include "src/utilities/io_utils.H"
+
+using namespace amrex::literals;
 
 namespace kynema_sgf::ioutils {
 
@@ -101,6 +105,58 @@ Rans1DProfile read_rans_1d_profile(const std::string& fname)
         amrex::Abort("ABL.rans_1dprofile_file: no rows in " + fname);
     }
     return prof;
+}
+
+LengthScaleTable
+read_length_scale_table(const std::string& fname, const std::string& key)
+{
+    std::ifstream ifh(fname, std::ios::in);
+    if (!ifh.good()) {
+        amrex::Abort(key + ": cannot open " + fname);
+    }
+    LengthScaleTable tab;
+    std::string line;
+    int lineno = 0;
+    while (std::getline(ifh, line)) {
+        ++lineno;
+        const auto first = line.find_first_not_of(" \t\r");
+        if ((first == std::string::npos) || (line[first] == '#')) {
+            continue;
+        }
+        const std::string where =
+            key + ": line " + std::to_string(lineno) + " of " + fname;
+        std::istringstream iss(line);
+        amrex::Vector<amrex::Real> vals;
+        amrex::Real val;
+        while (iss >> val) {
+            vals.push_back(val);
+        }
+        const bool bad_token = !iss.eof();
+        if (bad_token || (vals.size() != 2)) {
+            amrex::Abort(
+                where + " must hold exactly two numbers, z l; found " +
+                (bad_token ? std::string("a non-numeric entry")
+                           : std::to_string(vals.size()) + " numbers"));
+        }
+        if (!std::isfinite(vals[0]) || !std::isfinite(vals[1])) {
+            amrex::Abort(where + ": z and l must be finite");
+        }
+        if (vals[0] < 0.0_rt) {
+            amrex::Abort(where + ": the height must be >= 0 m");
+        }
+        if (!tab.z.empty() && !(vals[0] > tab.z.back())) {
+            amrex::Abort(where + ": heights must increase");
+        }
+        if (!(vals[1] > 0.0_rt)) {
+            amrex::Abort(where + ": the length must be > 0 m");
+        }
+        tab.z.push_back(vals[0]);
+        tab.l.push_back(vals[1]);
+    }
+    if (tab.z.size() < 2) {
+        amrex::Abort(key + ": " + fname + " needs two rows or more");
+    }
+    return tab;
 }
 
 } // namespace kynema_sgf::ioutils

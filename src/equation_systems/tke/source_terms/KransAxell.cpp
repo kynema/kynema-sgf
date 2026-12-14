@@ -62,7 +62,8 @@ KransAxell::KransAxell(const CFDSim& sim)
     }
     m_stability = surface_stability::parse(
         identifier(), sim.transport_model().reference_temperature());
-    surface_stability::require_obukhov_length(m_stability, identifier());
+    surface_stability::require_obukhov_length_or_heat_flux(
+        m_stability, identifier());
 
     amrex::ParmParse pp_incflo("incflo");
     pp_incflo.queryarr("gravity", m_gravity);
@@ -157,10 +158,23 @@ void KransAxell::operator()(
             1.5_rt * dx[2] / m_stability.obukhov_len, m_stability.beta_m,
             m_stability.gamma_m);
     }
+    // ABL.surface_stability_type = heat_flux: at the terrain-drag cells u* and
+    // the flux of the wall value of k come from the surface layer solved per
+    // cell for ABL.surface_temp_flux, with the wind and temperature of the
+    // cell above at 1.5 dz (surface_stability::solve, as in DragForcing and
+    // DragTempForcing). The flat wall (k == 0) keeps psi_m of the Obukhov
+    // length above, as the ABL wall functions do with
+    // ABL.wall_het_model = mol
+    const auto stability = m_stability;
+    const bool local = stability.is_local();
 
     auto const& src_arrs = src_term.arrays();
     auto const& vel_arrs =
         m_velocity.state(field_impl::dof_state(fstate))(lev).const_arrays();
+    auto const& theta_arrs = m_sim.repo()
+                                 .get_field("temperature")
+                                 .state(field_impl::dof_state(fstate))(lev)
+                                 .const_arrays();
     auto const& tlscale_arrs = m_turb_lscale(lev).const_arrays();
     auto const& shear_prod_arrs = m_shear_prod(lev).const_arrays();
     auto const& buoy_prod_arrs = m_buoy_prod(lev).const_arrays();
@@ -253,10 +267,22 @@ void KransAxell::operator()(
                 amrex::Real uy = vel(i, j, k + 1, 1);
                 amrex::Real z = 0.5_rt * dx[2];
                 amrex::Real m = std::sqrt((ux * ux) + (uy * uy));
-                const amrex::Real ustar =
-                    m * kappa / (std::log(3.0_rt * z / cell_z0) - psi_m);
+                amrex::Real ustar = 0.0_rt;
+                amrex::Real q = heat_flux;
+                // The per-cell solve only at the terrain-drag cells, where
+                // terrainforcing is used (the flat wall keeps psi_m)
+                if (local && (drag_arr(i, j, k) == 1)) {
+                    const auto sl = surface_stability::solve(
+                        stability, m, theta_arrs[nbx](i, j, k + 1), 3.0_rt * z,
+                        cell_z0);
+                    ustar = sl.utau;
+                    q = sl.surf_temp_flux;
+                } else {
+                    ustar =
+                        m * kappa / (std::log(3.0_rt * z / cell_z0) - psi_m);
+                }
                 const amrex::Real T0 = ref_theta_arr(i, j, k);
-                const amrex::Real hf = std::abs(gravity[2]) / T0 * heat_flux;
+                const amrex::Real hf = std::abs(gravity[2]) / T0 * q;
                 const amrex::Real rans_b = amrex::max<amrex::Real>(hf, 0.0_rt) *
                                            kappa * z / utils::powi(Cmu, 3);
                 const amrex::Real tke_exact = std::pow(

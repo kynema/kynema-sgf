@@ -4,10 +4,14 @@
 #include "src/equation_systems/temperature/source_terms/DragTempForcing.H"
 #include "src/turbulence/TurbulenceModel.H"
 #include "src/turbulence/RANS/KLAxell.H"
+#include "src/equation_systems/tke/source_terms/KransAxell.H"
 #include "src/wind_energy/SurfaceStability.H"
 #include "src/utilities/math_ops.H"
 #include "AMReX_ParmParse.H"
+
+#include <tuple>
 #include "AMReX_REAL.H"
+#include "AMReX_ParallelDescriptor.H"
 
 #include <cmath>
 #include <limits>
@@ -180,7 +184,7 @@ protected:
             pp.addarr("v_values", v_vals);
             amrex::Vector<amrex::Real> tke_vals{0.1_rt, 0.1_rt, 0.1_rt};
             pp.addarr("tke_values", tke_vals);
-            pp.add("surface_temp_flux", 0.0_rt);
+            pp.add("surface_temp_flux", m_surface_flux);
             pp.add("surface_roughness_z0", m_z0);
             // Keeps the neutral length scale and disables the sponge
             pp.add("meso_sponge_start", 1.0e5_rt);
@@ -314,6 +318,37 @@ protected:
             m_tol * std::abs(soil));
     }
 
+    //! Stable surface layer given by its heat flux m_q:
+    //! ABL.surface_stability_type = heat_flux with ABL.wall_het_model = mol
+    void set_stable_heat_flux()
+    {
+        amrex::ParmParse pp("ABL");
+        pp.add("wall_het_model", (std::string) "mol");
+        pp.add("surface_stability_type", (std::string) "heat_flux");
+        m_surface_flux = m_q;
+    }
+
+    /** Friction velocity of the stable surface layer with heat flux q < 0
+     *  at height z: the root of
+     *      u* = kappa U / (ln(z / z0) + 5 z / L),
+     *      L = -u*^3 theta / (kappa g q)
+     *  with the larger u* (the physical one), by fixed-point iteration from
+     *  the neutral value, written here apart from the solver of the code
+     *  (which bisects in z / L)
+     */
+    [[nodiscard]] amrex::Real stable_flux_ustar(
+        const amrex::Real U, const amrex::Real theta, const amrex::Real z) const
+    {
+        const amrex::Real kappa = 0.41_rt;
+        amrex::Real us = kappa * U / std::log(z / m_z0);
+        for (int n = 0; n < 500; ++n) {
+            const amrex::Real L =
+                -us * us * us * theta / (kappa * 9.81_rt * m_q);
+            us = kappa * U / (std::log(z / m_z0) + (5.0_rt * z / L));
+        }
+        return us;
+    }
+
     //! Stable surface layer: ABL.wall_het_model = mol with the Obukhov
     //! length m_L and a potential temperature rising at m_dTdz
     void set_stable_mol()
@@ -404,6 +439,8 @@ protected:
 
     std::unique_ptr<kynema_sgf::terraindrag::TerrainDrag> m_terrain;
     bool m_with_terrain{true};
+    //! ABL.surface_temp_flux (K m/s); set_stable_heat_flux sets m_q
+    amrex::Real m_surface_flux{0.0_rt};
     //! amr.max_grid_size when > 0
     int m_max_grid_size{0};
     amrex::Real m_plateau_height{100.0_rt};
@@ -419,6 +456,8 @@ protected:
     const amrex::Real m_beta{1.0_rt / 300.0_rt};
     const amrex::Real m_L{200.0_rt};
     const amrex::Real m_dTdz{0.01_rt};
+    //! Surface heat flux of set_stable_heat_flux (K m/s)
+    const amrex::Real m_q{-0.01_rt};
     const amrex::Real m_soil_temperature{290.0_rt};
     const amrex::Real m_tol{
         std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt};
@@ -444,6 +483,121 @@ TEST_F(KLAxellTerrainTest, wall_stencil_uses_the_flat_ground_stencil)
         EXPECT_NEAR(strain(13, 10, 1), 3.0_rt * m_shear, m_tol * m_shear);
         EXPECT_NEAR(strain(18, 10, 1), 3.0_rt * m_shear, m_tol * m_shear);
         EXPECT_NEAR(strain(5, 5, 8), m_shear, m_tol * m_shear);
+    }
+}
+
+// KLAxell_coeffs.long_tail_length = 30 m over terrain: stable profile
+// (N^2 = g beta 0.01 = 3.27e-4 1/s^2) and shear s = 0.05 1/s (Ri = 0.1308);
+// the long-tail K_m exceeds the k-l viscosity, so mu_t = rho K_m with z the
+// height above the terrain: 172 m on the plateau, 272 m on flat ground at
+// the same level. Values from the published form (IFS documentation Part
+// IV, Cy50r1, Eqs. 3.55, 3.57; b = 5, d = 1), computed independently.
+TEST_F(KLAxellTerrainTest, long_tail_uses_the_height_above_the_terrain)
+{
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+    }
+    setup();
+    init_stable_temperature();
+    update_viscosity();
+    const auto mu_lt = [this](const amrex::Real z) {
+        const amrex::Real N2 = 9.81_rt * m_beta * m_dTdz;
+        const amrex::Real Ri = N2 / (m_shear * m_shear);
+        const amrex::Real l =
+            1.0_rt / ((1.0_rt / (0.41_rt * z)) + (1.0_rt / 30.0_rt));
+        return m_rho0 * l * l * m_shear /
+               (1.0_rt + (10.0_rt * Ri / std::sqrt(1.0_rt + Ri)));
+    };
+    const amrex::Real tol =
+        std::is_same_v<amrex::Real, float> ? 1.0e-4_rt : 1.0e-9_rt;
+    EXPECT_NEAR(mu(15, 10, 8), mu_lt(172.0_rt), tol * mu_lt(172.0_rt));
+    EXPECT_NEAR(mu(5, 5, 8), mu_lt(272.0_rt), tol * mu_lt(272.0_rt));
+    EXPECT_GT(mu_lt(272.0_rt), 1.05_rt * mu_lt(172.0_rt));
+    // the blanked cells stay at zero
+    EXPECT_EQ(mu(15, 10, 1), 0.0_rt);
+}
+
+// KLAxell_coeffs.long_tail_length must be finite and >= 0, and needs the
+// non-legacy heat diffusivity
+TEST_F(KLAxellTerrainTest, long_tail_length_checks_abort)
+{
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", -1.0_rt);
+    }
+    expect_abort("long_tail_length = ");
+}
+
+TEST_F(KLAxellTerrainTest, long_tail_length_needs_the_new_heat_diffusivity)
+{
+    {
+        amrex::ParmParse pp("KLAxell_coeffs");
+        pp.add("long_tail_length", 30.0_rt);
+        pp.add("legacy_alphaeff", true);
+    }
+    expect_abort("long_tail_length needs");
+}
+
+// KLAxell_coeffs.length_scale_file replaces lambda kappa z / (lambda + kappa z)
+// with the table, read at the height above the terrain and held at its last
+// value above it. The table is piecewise linear and unlike the default, so
+// each cell checks one interval: the drag cell on the plateau at the floor
+// dz / 2 = 16 m, the cell above it 44 m above the terrain height, a flat
+// cell at 272 m and one above the table at 336 m.
+TEST_F(KLAxellTerrainTest, length_scale_file_sets_the_surface_length)
+{
+    const std::string fname = "klaxell_terrain_lscale.info";
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::ofstream os(fname);
+        os << "# z l\n0 1\n40 5\n100 11\n300 20\n";
+    }
+    amrex::ParallelDescriptor::Barrier();
+    set_string("KLAxell_coeffs", "length_scale_file", fname);
+    setup();
+    update_viscosity();
+    const auto mu_l = [this](const amrex::Real l) {
+        return m_rho0 * m_Cmu * l * std::sqrt(m_tke);
+    };
+    const amrex::Real l16 = 1.0_rt + (4.0_rt * 16.0_rt / 40.0_rt);
+    const amrex::Real l44 = 5.0_rt + (6.0_rt * 4.0_rt / 60.0_rt);
+    const amrex::Real l272 = 11.0_rt + (9.0_rt * 172.0_rt / 200.0_rt);
+    EXPECT_NEAR(mu(15, 10, 3), mu_l(l16), m_tol * mu_l(l16));
+    EXPECT_NEAR(mu(15, 10, 4), mu_l(l44), m_tol * mu_l(l44));
+    EXPECT_NEAR(mu(5, 5, 8), mu_l(l272), m_tol * mu_l(l272));
+    EXPECT_NEAR(mu(5, 5, 10), mu_l(20.0_rt), m_tol * mu_l(20.0_rt));
+    amrex::ParallelDescriptor::Barrier();
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::remove(fname.c_str());
+    }
+}
+
+// The default amrterrain surface length over terrain:
+// 1/l^2 = 1/(kappa (z + z0))^2 + 1/l_max^2 at the height z above the terrain,
+// l_max = 100 m without CoriolisForcing and GeostrophicForcing. The drag cell
+// on the plateau at the floor dz / 2 = 16 m, the cell above it 44 m above the
+// terrain height and a flat cell at 272 m.
+TEST_F(KLAxellTerrainTest, amrterrain_length_over_terrain)
+{
+    set_string("KLAxell_coeffs", "length_scale_type", "amrterrain");
+    setup();
+    update_viscosity();
+    const amrex::Real kappa = 0.41_rt;
+    const auto l_at = [this, kappa](const amrex::Real z) {
+        const amrex::Real lt = kappa * (z + m_z0);
+        return 1.0_rt /
+               std::sqrt(
+                   (1.0_rt / (lt * lt)) + (1.0_rt / (100.0_rt * 100.0_rt)));
+    };
+    const auto mu_l = [this](const amrex::Real l) {
+        return m_rho0 * m_Cmu * l * std::sqrt(m_tke);
+    };
+    for (const auto& [i, j, k, z] :
+         {std::tuple<int, int, int, amrex::Real>{15, 10, 3, 16.0_rt},
+          {15, 10, 4, 44.0_rt},
+          {5, 5, 8, 272.0_rt}}) {
+        const amrex::Real m = mu_l(l_at(z));
+        EXPECT_NEAR(mu(i, j, k), m, m_tol * m) << "z = " << z;
     }
 }
 
@@ -623,6 +777,109 @@ TEST_F(KLAxellTerrainTest, face_heat_flux_skips_counter_gradient_and_uniform)
         const amrex::Real a3 = utils::field_probe(update_alpha(), 0, 15, 10, 3);
         EXPECT_NEAR(a3, model_alpha(15, 10, 3), m_tol * a3);
     }
+}
+
+// ABL.surface_stability_type = heat_flux: the drag cell's friction velocity
+// is that of the surface layer carrying the input flux, from the wind and
+// temperature of the cell above (not the neutral one of the infinite L of
+// that input).
+TEST_F(KLAxellTerrainTest, face_stress_with_the_heat_flux_input)
+{
+    set_bool("KLAxell", "terrain_face_stress", true);
+    set_stable_heat_flux();
+    setup();
+    init_stable_temperature();
+    update_viscosity();
+    const amrex::Real mref =
+        std::sqrt((u_shear(4) * u_shear(4)) + (m_vspan * m_vspan));
+    const amrex::Real us = stable_flux_ustar(
+        mref, 300.0_rt + (m_dTdz * 4.5_rt * m_dz), 1.5_rt * m_dz);
+    // The stable correction is not negligible: u* is below the neutral one
+    EXPECT_LT(us, 0.99_rt * 0.41_rt * mref / std::log(1.5_rt * m_dz / m_z0));
+    const amrex::Real mu_face = m_rho0 * us * us * m_dz / (m_shear * m_dz);
+    EXPECT_NEAR(
+        mu(15, 10, 3), (2.0_rt * mu_face) - mu(15, 10, 4), m_tol * mu_face);
+}
+
+// ABL.surface_stability_type = heat_flux: the face above the drag cell
+// carries the input flux itself, alpha_f = rho q dz / (theta_k - theta_k+1).
+TEST_F(KLAxellTerrainTest, face_heat_flux_with_the_heat_flux_input)
+{
+    set_bool("KLAxell", "terrain_face_heat_flux", true);
+    set_stable_heat_flux();
+    setup();
+    init_stable_temperature();
+    update_viscosity();
+    const auto& alpha = update_alpha();
+    const auto a = [&](const int i, const int j, const int k) {
+        return utils::field_probe(alpha, 0, i, j, k);
+    };
+    const amrex::Real a_face = m_rho0 * m_q * m_dz / (-m_dTdz * m_dz);
+    const amrex::Real expected = (2.0_rt * a_face) - a(15, 10, 4);
+    EXPECT_GT(expected, m_mu_lam);
+    EXPECT_NEAR(a(15, 10, 3), expected, m_tol * expected);
+}
+
+// ABL.surface_stability_type = heat_flux with a flux beyond what the surface
+// layer at 1.5 dz can carry: zeta is held at zeta* = ln(1.5 dz / z0) / 10,
+// where the carried flux q* = -zeta* u*^3 theta / (1.5 dz kappa g),
+// u* = kappa U / (ln + 5 zeta*), is largest, and the face carries q*.
+TEST_F(KLAxellTerrainTest, face_heat_flux_beyond_the_surface_layer_capacity)
+{
+    set_bool("KLAxell", "terrain_face_heat_flux", true);
+    set_stable_heat_flux();
+    m_surface_flux = -0.1_rt;
+    setup();
+    init_stable_temperature();
+    update_viscosity();
+    const auto& alpha = update_alpha();
+    const amrex::Real zref = 1.5_rt * m_dz;
+    const amrex::Real ln = std::log(zref / m_z0);
+    const amrex::Real zeta = ln / 10.0_rt;
+    const amrex::Real mref =
+        std::sqrt((u_shear(4) * u_shear(4)) + (m_vspan * m_vspan));
+    const amrex::Real us = 0.41_rt * mref / (ln + (5.0_rt * zeta));
+    const amrex::Real theta = 300.0_rt + (m_dTdz * 4.5_rt * m_dz);
+    const amrex::Real qstar =
+        -zeta * us * us * us * theta / (zref * 0.41_rt * 9.81_rt);
+    // The input is beyond the capacity: the face carries less than it
+    EXPECT_GT(qstar, 0.5_rt * m_surface_flux);
+    const amrex::Real a4 = utils::field_probe(alpha, 0, 15, 10, 4);
+    const amrex::Real expected =
+        (2.0_rt * m_rho0 * qstar * m_dz / (-m_dTdz * m_dz)) - a4;
+    EXPECT_NEAR(
+        utils::field_probe(alpha, 0, 15, 10, 3), expected, m_tol * expected);
+}
+
+// KransAxell, ABL.surface_stability_type = heat_flux: the drag cell relaxes k
+// toward the wall value u*^2 / Cmu^2 of the surface layer carrying the input
+// flux (stable, so no buoyant part), over DragForcing.bc_forcing_time_factor
+// (5) steps.
+TEST_F(KLAxellTerrainTest, krans_wall_tke_with_the_heat_flux_input)
+{
+    set_stable_heat_flux();
+    setup();
+    init_stable_temperature();
+    update_viscosity();
+    kynema_sgf::pde::tke::KransAxell krans(sim());
+    auto& src = sim().repo().declare_cc_field("krans_src", 1, 0);
+    src.setVal(0.0_rt);
+    krans(0, kynema_sgf::FieldState::New, src(0));
+    const auto probe = [&](const std::string& name) {
+        return utils::field_probe(sim().repo().get_field(name), 0, 15, 10, 3);
+    };
+    const amrex::Real mref =
+        std::sqrt((u_shear(4) * u_shear(4)) + (m_vspan * m_vspan));
+    const amrex::Real us = stable_flux_ustar(
+        mref, 300.0_rt + (m_dTdz * 4.5_rt * m_dz), 1.5_rt * m_dz);
+    const amrex::Real k_wall = us * us / (m_Cmu * m_Cmu);
+    const amrex::Real dissip =
+        m_Cmu * m_Cmu * m_Cmu * std::pow(m_tke, 1.5_rt) / probe("turb_lscale");
+    const amrex::Real expected = probe("shear_prod") + probe("buoy_prod") -
+                                 dissip + ((k_wall - m_tke) / (5.0_rt * m_dt));
+    EXPECT_NEAR(
+        utils::field_probe(src, 0, 15, 10, 3), expected,
+        m_tol * std::abs(expected));
 }
 
 // The blanked cells relax toward the temperature of the cell above, at the
