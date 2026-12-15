@@ -78,6 +78,14 @@ The interior velocity is also clipped so that it never drives inflow at an
 outflow boundary, which keeps the applied profile consistent with the column
 integrals used to construct it.
 
+Only the normal velocity is rescaled. Where the normal velocity follows the
+interior profile and leaves the domain, the tangential velocities in the boundary
+cells are also taken from the adjacent interior cells, without scaling. Together,
+these act as an outflow condition for all components. Otherwise, the externally
+specified tangential velocities would be imposed on fluid that is leaving the
+domain, which can drive spurious flow along the boundary. This can be disabled with
+:input_param:`Flather.interior_tangential_on_outflow`.
+
 The Flather boundary condition does not only act on outflow conditions; it also
 modifies inflow velocities according to the target depth-integrated flux. This
 helps reduce reflections at inflow boundaries. Because these values are prescribed

@@ -152,6 +152,16 @@ the gravitational constant when computing the wave speed.
    that minimum limit is 0, preventing the Flather condition from reversing the flow direction
    dictated by the exterior velocity.
 
+.. input_param:: Flather.interior_tangential_on_outflow
+
+   **type:** Boolean, optional, default = true
+
+   Where the Flather condition uses the interior velocity profile for an outflow,
+   also take the tangential velocity components in the boundary cells from the
+   adjacent interior cells. When false, only the normal velocity is modified, and the
+   tangential components are those supplied by the external state (for example,
+   BoundaryPlane).
+
 **ModulatedPowerLaw**
 
 This type of field boundary applies a modulated power law profile for velocity
