@@ -25,12 +25,12 @@ void init_linear_velocity(kynema_sgf::Field& vel)
     amrex::ParallelFor(
         mfab, mfab.n_grow,
         [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) noexcept {
-            const amrex::Real x = problo[0] + (i + 0.5_rt) * dx[0];
-            const amrex::Real y = problo[1] + (j + 0.5_rt) * dx[1];
-            const amrex::Real z = problo[2] + (k + 0.5_rt) * dx[2];
-            varrs[nbx](i, j, k, 0) = 2.0_rt * z - 3.0_rt * y;
-            varrs[nbx](i, j, k, 1) = 4.0_rt * x - 5.0_rt * z;
-            varrs[nbx](i, j, k, 2) = 6.0_rt * y - 7.0_rt * x;
+            const amrex::Real x = problo[0] + ((i + 0.5_rt) * dx[0]);
+            const amrex::Real y = problo[1] + ((j + 0.5_rt) * dx[1]);
+            const amrex::Real z = problo[2] + ((k + 0.5_rt) * dx[2]);
+            varrs[nbx](i, j, k, 0) = (2.0_rt * z) - (3.0_rt * y);
+            varrs[nbx](i, j, k, 1) = (4.0_rt * x) - (5.0_rt * z);
+            varrs[nbx](i, j, k, 2) = (6.0_rt * y) - (7.0_rt * x);
         });
     amrex::Gpu::streamSynchronize();
 }
