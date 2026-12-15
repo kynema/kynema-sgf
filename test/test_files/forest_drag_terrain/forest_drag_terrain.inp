@@ -38,7 +38,7 @@ io.int_outputs = terrain_blank terrain_drag
 # TerrainDrag must come before ForestDrag
 incflo.physics = FreeStream TerrainDrag ForestDrag
 ICNS.source_terms                        = DragForcing ForestForcing
-DragFporcing.ib_method = stair_step
+DragForcing.ib_method = stair_step
 DragForcing.stair_step.is_laminar = 1
 TerrainDrag.terrain_file = "terrain.amrwind"
 ForestDrag.forest_file = "forest.amrwind"
