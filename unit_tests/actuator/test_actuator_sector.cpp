@@ -210,7 +210,6 @@ protected:
         const int nvel = meta.num_blades * nr;
         const vs::Vector u_inf{3.0_rt, -2.0_rt, 1.5_rt};
         constexpr amrex::Real swirl = 4.0_rt;
-        constexpr amrex::Real tol = 1.0e-9_rt;
 
         for (const bool with_swirl : {false, true}) {
             act::VecList vel(nvel);
@@ -245,6 +244,9 @@ protected:
                 for (int ir = 0; ir < nr; ++ir) {
                     const int ip = (ib * nr) + ir;
                     const auto rel = expected_vel[ip] - meta.blade_velocity[ip];
+                    // Relative to the velocity magnitude (O(10) here)
+                    const amrex::Real tol = kynema_sgf::constants::TIGHT_TOL *
+                                            (1.0_rt + vs::mag(rel));
                     EXPECT_NEAR(meta.vel_rel[ip].x(), rel & e_theta, tol)
                         << "blade " << ib << " station " << ir << " swirl "
                         << with_swirl;
@@ -678,7 +680,7 @@ TEST_F(ActuatorSectorTest, fixed_epsilon_input)
 
     const auto& meta = sector.meta();
     for (const auto eps : meta.epsilon_profile) {
-        EXPECT_NEAR(eps, 0.004_rt, 1.0e-14_rt);
+        EXPECT_NEAR(eps, 0.004_rt, kynema_sgf::constants::TIGHT_TOL);
     }
 
     remove_file(m_afname);
@@ -705,7 +707,9 @@ TEST_F(ActuatorSectorTest, epsilon_chord_uses_minimum)
     for (int i = 0; i < static_cast<int>(meta.epsilon_profile.size()); ++i) {
         const amrex::Real expected =
             amrex::max(0.004_rt, 0.25_rt * meta.chord[i]);
-        EXPECT_NEAR(meta.epsilon_profile[i], expected, 1.0e-14_rt);
+        EXPECT_NEAR(
+            meta.epsilon_profile[i], expected,
+            kynema_sgf::constants::TIGHT_TOL);
     }
 
     remove_file(m_afname);
