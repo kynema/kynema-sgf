@@ -337,7 +337,15 @@ The following input arguments are only valid for the W2AWaves wave type:
    requirement too, so both can reuse the same plan on an unchanged footprint.
    Initial per-level setup and regridding can therefore trigger recalibration.
    Selection diagnostics report method, footprint, scratch estimate and timing.
-   Use a forced method when reproducible transform ordering is required.
+   ``pruned`` also times the two transform orders, so it is not deterministic.
+
+   ``pruned_deterministic`` chooses the feasible pruned order with the lowest
+   operation estimate, without timing; ties choose x first. It requires
+   ``fftw_planner_flag = estimate`` and fails for other planner flags. It uses
+   the same scratch budget and plan reuse rules as the other methods. For fixed
+   inputs, decomposition, executable and environment, its choice is repeatable;
+   this does not guarantee bitwise reproducibility of the full simulation or
+   across architectures. The deterministic choice may not be the fastest.
 
 .. input_param:: OceanWaves.label.fft_scratch_memory_mb
 
@@ -389,7 +397,9 @@ The following input arguments are only valid for the W2AWaves wave type:
    are faster than others, and the optimal choice can also depend on the architecture. The
    default, "estimate", which corresponds to FFTW_ESTIMATE, is deterministic. The other
    options are "exhaustive", "patient", and "measure". Variations from nondeterministic
-   approaches are tiny, on the order of machine precision.
+   approaches are tiny, on the order of machine precision. ``estimate`` alone does
+   not make the timing-based ``auto`` or ``pruned`` reconstruction selection
+   deterministic.
 
 .. input_param:: OceanWaves.label.number_interp_points_in_z
 
