@@ -23,6 +23,21 @@ void VorticityMag::operator()(ScratchField& fld, const int scomp) const
     fvm::vorticity_mag(vort_mag, m_vel);
 }
 
+Vorticity::Vorticity(
+    const FieldRepo& repo, const std::vector<std::string>& args)
+    : m_vel(repo.get_field("velocity"))
+{
+    AMREX_ALWAYS_ASSERT(args.empty());
+}
+
+void Vorticity::operator()(ScratchField& fld, const int scomp) const
+{
+    AMREX_ASSERT(fld.num_comp() >= (scomp + num_comp()));
+    AMREX_ASSERT(m_vel.num_grow() > amrex::IntVect(0));
+    auto vort = fld.subview(scomp, num_comp());
+    fvm::vorticity(vort, m_vel);
+}
+
 QCriterion::QCriterion(
     const FieldRepo& repo, const std::vector<std::string>& args)
     : m_vel(repo.get_field("velocity"))
