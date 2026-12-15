@@ -172,7 +172,7 @@ protected:
             step, static_cast<amrex::Real>(step) * m_dt);
     }
 
-    std::string checkpoint_name(const int step) const
+    [[nodiscard]] std::string checkpoint_name(const int step) const
     {
         return m_chkprefix + std::to_string(step);
     }
