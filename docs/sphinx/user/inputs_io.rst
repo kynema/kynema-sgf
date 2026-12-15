@@ -73,7 +73,7 @@ controls when these files are output.
    that operate on the velocity field are the vorticity vector
    (``vorticity``, three components written as ``vorticityx``,
    ``vorticityy``, ``vorticityz``, the last one being the vertical
-   component dv/dx - du/dy), vorticity magnitude
+   component :math:`\frac{\partial v}{\partial x} - \frac{\partial u}{\partial y}`), vorticity magnitude
    (``mag_vorticity``), q-criterion (``q_criterion``),
    non-dimensional q-criterion (``q_criterion_nondim``),
    and strain rate magnitude (``mag_strainrate``). Generic
