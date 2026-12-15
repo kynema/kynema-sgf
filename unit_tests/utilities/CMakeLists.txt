@@ -1,5 +1,6 @@
 target_sources(${kynema_sgf_unit_test_exe_name} PRIVATE
   test_refinement.cpp
+  test_derived_quantity.cpp
   test_plane_averaging.cpp
   test_field_plane_averaging.cpp
   test_field_plane_averaging_fine.cpp
