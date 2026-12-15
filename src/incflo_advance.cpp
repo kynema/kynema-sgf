@@ -14,8 +14,6 @@ using namespace amrex::literals;
 
 void incflo::pre_advance_stage1()
 {
-    // Modular coupling: this is first-iteration predict_inputs() work. A retry
-    // must not advance the clock again; stage 2 still follows connectivity.
     BL_PROFILE("kynema-sgf::incflo::pre_advance_stage1");
     advance_time();
 }
@@ -66,8 +64,6 @@ void incflo::prepare_time_step()
  */
 void incflo::advance(const int fixed_point_iteration)
 {
-    // Modular coupling: preserve the iteration-zero preparation and existing
-    // Godunov/MOL restrictions when exposed through advance_states(iteration).
     BL_PROFILE("kynema-sgf::incflo::advance");
     if (fixed_point_iteration == 0) {
         prepare_time_step();

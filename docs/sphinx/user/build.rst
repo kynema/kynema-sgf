@@ -19,6 +19,10 @@ your system. The main dependencies are listed below:
 
 #. `CMake <https://cmake.org/>`_ -- Configure and build the code
 
+#. `nlohmann-json <https://github.com/nlohmann/json>`_ version 3.11 or newer,
+   used to exchange data with other Kynema modules. Set ``nlohmann_json_DIR`` to
+   the directory of its CMake package if it is not on ``CMAKE_PREFIX_PATH``.
+
 #. `Python <https://python.org>`_ A recent version of python
 
 **Optional dependencies**

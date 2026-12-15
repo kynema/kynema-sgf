@@ -22,6 +22,7 @@ include(CMakeFindDependencyMacro)
 
 find_dependency(AMReX)
 find_dependency(AMReX-Hydro)
+find_dependency(nlohmann_json 3.11 CONFIG)
 if(KYNEMA_SGF_ENABLE_TIOGA)
   find_dependency(MPI COMPONENTS CXX)
   find_dependency(TIOGA)

@@ -1,0 +1,154 @@
+#ifndef MODULEINTERFACE_H
+#define MODULEINTERFACE_H
+
+#include <cstddef>
+#include <string>
+#include <vector>
+#ifdef KYNEMA_SGF_USE_TIOGA
+#include <memory>
+#endif
+
+#include <nlohmann/json_fwd.hpp>
+
+#include "src/incflo.H"
+#include "AMReX_ccse-mpi.H"
+
+#ifdef KYNEMA_SGF_USE_TIOGA
+namespace TIOGA {
+class tioga;
+}
+#endif
+
+namespace kynema_sgf {
+
+using namespace amrex::mpidatatypes;
+
+#ifdef KYNEMA_SGF_USE_TIOGA
+class SGFTiogaIface;
+#endif
+
+/* Kynema-SGF as a module of a coupled simulation.
+ *
+ *  Wraps incflo with the timestep lifecycle shared by the Kynema modules, so
+ *  that an external driver only has to forward calls. It does not depend on
+ *  driver headers. Expected order of calls:
+ *
+ *  - initialize_runtime(), once per process, before constructing an instance
+ *  - initialize_mesh(), then prepare() after any initial overset exchange
+ *  - every timestep, for each nonlinear iteration: set_inputs(),
+ *    predict_inputs(), [overset connectivity], prepare_solution_exchange(),
+ *    [overset exchange], reset_states() (retries only), advance_states(),
+ *    calculate_outputs()
+ *  - finalize_time_step(), once per timestep
+ *  - finalize_runtime(), after all instances are destroyed
+ *
+ *  Methods taking an iteration do once-per-timestep work at iteration zero
+ *  only; retries do not advance the clock or rotate the field history.
+ */
+class ModuleInterface
+{
+public:
+    // Start AMReX on comm with the given input file. AMReX output goes to a
+    // log file named after the input file, kept open until finalize_runtime().
+    static void
+    initialize_runtime(MPI_Comm comm, const std::string& input_file);
+
+    static void finalize_runtime();
+
+    ModuleInterface();
+
+#ifdef KYNEMA_SGF_USE_TIOGA
+    // Exchange the named cell and node fields through tg, which must outlive
+    // this instance
+    ModuleInterface(
+        const std::vector<std::string>& cell_vars,
+        const std::vector<std::string>& node_vars,
+        TIOGA::tioga& tg);
+#endif
+
+    ~ModuleInterface();
+
+    ModuleInterface(const ModuleInterface&) = delete;
+    ModuleInterface& operator=(const ModuleInterface&) = delete;
+    ModuleInterface(ModuleInterface&&) = delete;
+    ModuleInterface& operator=(ModuleInterface&&) = delete;
+
+    [[nodiscard]] std::string identifier() const { return "Kynema-SGF"; }
+
+    // Create the mesh, physics and equations
+    void initialize_mesh(bool use_overset);
+
+    // Initial projection, iterations and output. Overset connectivity and the
+    // first solution exchange, if any, must be complete.
+    void prepare();
+
+    // Coupling data, independent of overset. SGF does not define a payload
+    // yet: it sends null and ignores what it receives. A payload must state its
+    // version, time, units and frame, and be identical on every rank of the
+    // module; once one is supported, reject invalid data instead of ignoring
+    // it.
+    [[nodiscard]] nlohmann::json initialization_data() const;
+    void receive_initialization_data(const nlohmann::json& data);
+    void receive_inputs(const nlohmann::json& inputs);
+    [[nodiscard]] nlohmann::json outputs() const;
+
+    [[nodiscard]] bool is_fixed_timestep_size() const;
+    [[nodiscard]] int time_index() const;
+    [[nodiscard]] double get_time() const;
+    [[nodiscard]] double get_timestep_size() const;
+    void set_timestep_size(double dt);
+
+    // Start the timestep: regrid and compute the timestep size
+    void set_inputs(std::size_t iteration);
+
+    // Advance the clock
+    void predict_inputs(std::size_t iteration);
+
+    // Finish the pre-advance work of the timestep. Required after overset
+    // connectivity and before advance_states(), also without overset.
+    void prepare_solution_exchange();
+
+    // No-op: retries continue from the latest solution. Restoring the solution
+    // needs a snapshot that keeps new inputs and overset data.
+    void reset_states() {}
+
+    void advance_states(std::size_t iteration);
+
+    void calculate_outputs(std::size_t /*iteration*/) {}
+
+    // No-op: corrections need reset_states() to restore the solution
+    void additional_picard_iterations(int /*count*/) {}
+
+    void finalize_time_step();
+
+    void dump_simulation_time() {}
+
+    // Number of timesteps between updates of the overset connectivity
+    [[nodiscard]] int overset_update_interval() const;
+
+#ifdef KYNEMA_SGF_USE_TIOGA
+    // Overset hooks. The driver coordinates connectivity and exchange.
+    // Only valid for instances constructed with a Tioga instance.
+    void pre_overset_conn_work();
+    void post_overset_conn_work();
+    void register_solution();
+    void update_solution();
+#endif
+
+private:
+    incflo m_incflo;
+
+    // Pre-advance work waits for overset connectivity
+    bool m_pre_advance_pending{false};
+
+#ifdef KYNEMA_SGF_USE_TIOGA
+    // Refers to m_incflo, so it must be declared after it
+    std::unique_ptr<SGFTiogaIface> m_tioga;
+    std::vector<std::string> m_cell_vars;
+    std::vector<std::string> m_node_vars;
+#endif
+};
+
+} // namespace kynema_sgf
+
+#endif /* MODULEINTERFACE_H */
