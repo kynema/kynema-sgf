@@ -83,8 +83,7 @@ interior profile and leaves the domain, the tangential velocities in the boundar
 cells are also taken from the adjacent interior cells, without scaling. Together,
 these act as an outflow condition for all components. Otherwise, the externally
 specified tangential velocities would be imposed on fluid that is leaving the
-domain, which can drive spurious flow along the boundary. This can be disabled with
-:input_param:`Flather.interior_tangential_on_outflow`.
+domain, which can drive spurious flow along the boundary.
 
 The Flather boundary condition does not only act on outflow conditions; it also
 modifies inflow velocities according to the target depth-integrated flux. This

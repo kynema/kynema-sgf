@@ -37,9 +37,6 @@ Flather::Flather(CFDSim& sim)
         amrex::ParmParse pp(identifier());
         pp.query("max_velocity_scale_factor", m_velocity_scale_factor_max);
         pp.query("min_velocity_scale_factor", m_velocity_scale_factor_min);
-        pp.query(
-            "interior_tangential_on_outflow",
-            m_interior_tangential_on_outflow);
     }
     {
         amrex::ParmParse pp("incflo");
@@ -384,8 +381,7 @@ void Flather::set_velocity(
     const auto vscale_min = m_velocity_scale_factor_min;
     const auto vscale_max = m_velocity_scale_factor_max;
     // Tangential components exist only in the cell-centered velocity
-    const bool set_tangential =
-        m_interior_tangential_on_outflow && numcomp == AMREX_SPACEDIM;
+    const bool set_tangential = (numcomp == AMREX_SPACEDIM);
 
     for (amrex::OrientationIter oit; oit != nullptr; ++oit) {
         const auto ori = oit();

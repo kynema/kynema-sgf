@@ -76,9 +76,6 @@ private:
     amrex::Vector<amrex::Real> m_gravity{0.0_rt, 0.0_rt, -9.81_rt};
     amrex::Real m_velocity_scale_factor_max{2.0_rt};
     amrex::Real m_velocity_scale_factor_min{0.25_rt};
-    //! Use the interior tangential velocities where the normal velocity
-    //! follows the interior profile as an outflow
-    bool m_interior_tangential_on_outflow{true};
 
     MultiLevelVector m_xlo_uhliq{FieldLoc::CELL};
     MultiLevelVector m_xhi_uhliq{FieldLoc::CELL};
