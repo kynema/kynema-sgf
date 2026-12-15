@@ -6,9 +6,12 @@
 #include "src/ocean_waves/relaxation_zones/waves2amr_ops.H"
 #include "src/physics/multiphase/MultiPhase.H"
 #include "AMReX_REAL.H"
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <numeric>
+#include <stdexcept>
 
 using namespace amrex::literals;
 
@@ -189,6 +192,81 @@ TEST_F(OceanWavesW2ATest, modes_io_nwt)
 {
     test_modes_distribution(false, false);
     test_modes_distribution(false, true);
+}
+
+TEST_F(OceanWavesW2ATest, deterministic_pruned_ocean)
+{
+    using modes_hosgrid::OceanReconstruction;
+    std::vector<std::complex<double>> modes(8 * 5);
+    for (std::size_t i = 0; i < modes.size(); ++i)
+        modes[i] = {std::sin(.7 * i), std::cos(.3 * i)};
+    std::vector<int> all(32);
+    std::iota(all.begin(), all.end(), 0);
+
+    for (int shape = 0; shape < 3; ++shape) {
+        const std::vector<int> xs = shape == 0 ? std::vector<int>{0} : all;
+        const std::vector<int> ys = shape == 1 ? std::vector<int>{0} : all;
+        const std::string expected = shape == 1 ? "pruned-y" : "pruned-x";
+        OceanReconstruction reference(8, 8, 32, 32, {"full"});
+        const auto full = reference.evaluate(modes, xs, ys);
+        std::vector<double> first;
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            OceanReconstruction fft(8, 8, 32, 32, {"pruned_deterministic"});
+            const auto result = fft.evaluate(modes, xs, ys);
+            EXPECT_EQ(fft.stats().method, expected);
+            EXPECT_EQ(result, fft.evaluate(modes, xs, ys));
+            EXPECT_EQ(fft.stats().selections, 1);
+            if (repeat == 0) first = result;
+            EXPECT_EQ(result, first);
+            for (std::size_t i = 0; i < result.size(); ++i)
+                EXPECT_NEAR(result[i], full[i], 1.e-12);
+            EXPECT_EQ(result, fft.evaluate(modes, xs, ys, 1));
+            EXPECT_EQ(fft.stats().method, expected);
+            EXPECT_EQ(fft.stats().selections, 2);
+        }
+    }
+
+    EXPECT_THROW(
+        (OceanReconstruction(
+            8, 8, 32, 32, {"pruned_deterministic", 1024 * 1024, FFTW_MEASURE})),
+        std::invalid_argument);
+}
+
+TEST_F(OceanWavesW2ATest, deterministic_pruned_budget)
+{
+    using modes_hosgrid::OceanReconstruction;
+    std::vector<std::complex<double>> modes(2 * 17, {.1, .2});
+    std::vector<int> xs(30);
+    std::iota(xs.begin(), xs.end(), 0);
+    const std::vector<int> ys{0};
+    OceanReconstruction unlimited(2, 32, 64, 64, {"pruned_deterministic"});
+    const auto reference = unlimited.evaluate(modes, xs, ys);
+    EXPECT_EQ(unlimited.stats().method, "pruned-x");
+
+    OceanReconstruction limited(2, 32, 64, 64, {"pruned_deterministic", 4000});
+    const auto actual = limited.evaluate(modes, xs, ys);
+    EXPECT_EQ(limited.stats().method, "pruned-y");
+    EXPECT_LE(limited.stats().scratch_bytes, 4000);
+    for (std::size_t i = 0; i < actual.size(); ++i)
+        EXPECT_NEAR(actual[i], reference[i], 1.e-12);
+
+    OceanReconstruction tiny(2, 32, 64, 64, {"pruned_deterministic", 1});
+    EXPECT_THROW(tiny.evaluate(modes, xs, ys), std::runtime_error);
+}
+
+TEST_F(OceanWavesW2ATest, deterministic_pruned_nwt)
+{
+    std::vector<double> modes(3 * 5);
+    std::iota(modes.begin(), modes.end(), 1.);
+    const std::vector<int> xs{0, 3, 8}, ys{0, 2, 4};
+    modes_hosgrid::NwtReconstruction reference(3, 5, 5, 9, {"full"});
+    const auto full = reference.evaluate(modes, true, true, xs, ys);
+    modes_hosgrid::NwtReconstruction fft(3, 5, 5, 9, {"pruned_deterministic"});
+    const auto actual = fft.evaluate(modes, true, true, xs, ys);
+    EXPECT_NE(fft.stats().method, "full");
+    EXPECT_EQ(actual, fft.evaluate(modes, true, true, xs, ys));
+    for (std::size_t i = 0; i < actual.size(); ++i)
+        EXPECT_NEAR(actual[i], full[i], 1.e-12);
 }
 
 TEST_F(OceanWavesW2ATest, nwt_reuses_plan_for_elevation_and_velocity)
