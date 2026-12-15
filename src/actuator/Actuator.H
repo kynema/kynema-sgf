@@ -76,7 +76,7 @@ protected:
 private:
     void setup_particle_container();
 
-    void update_actuator_and_container_positions();
+    void update_actuator_and_container_positions(amrex::Real sample_time);
 
     void sample_fields();
 
@@ -86,6 +86,8 @@ private:
 
     void compute_actuator_loads();
 
+    void predict_actuator_loads();
+
     void advance_actuator_models();
 
     void communicate_actuator_data();
@@ -94,6 +96,8 @@ private:
 
     void communicate_turbine_io();
 
+    void compute_loads_on_new_procs();
+
     CFDSim& m_sim;
 
     Field& m_act_source;
@@ -101,6 +105,13 @@ private:
     std::vector<std::unique_ptr<ActuatorModel>> m_actuators;
 
     std::unique_ptr<ActuatorContainer> m_container;
+
+    // Loads match the current fluid; false after init/restart (first
+    // pre_advance_work resamples)
+    bool m_loads_current{false};
+
+    // Actuators that entered this rank in the last regrid (no loads yet)
+    std::vector<bool> m_new_in_proc;
 };
 
 } // namespace actuator

@@ -219,10 +219,7 @@ void update_sample_points(
 {
     auto& meta = data.meta();
     auto& grid = data.grid();
-    // Velocity is sampled at the blade positions at the time of the fluid
-    // state, so the sample point and the sampled velocity are at the same time.
-    // ComputeLoadsOp uses it with the kinematics prescribed for the coming
-    // step.
+    // Blade positions at the sampled fluid time
     const auto orientation = meta.body_motion->orientation(time);
     const auto center =
         meta.body_motion->position(time) + (orientation & meta.body_offset);
@@ -724,7 +721,7 @@ void InitDataOp<ActuatorSector, ActSrcSector>::operator()(
         grid.density[ip] = 1.0_rt;
     }
     sector::update_sample_points(data, data.sim().time().current_time());
-    PrescribeModelMotionOp<ActuatorSector, ActSrcSector>()(data);
+    sector::prescribe_motion(data);
 }
 
 amrex::Vector<ActuatorRefinementGeometry>
@@ -750,11 +747,26 @@ ReferenceFrameOp<ActuatorSector, ActSrcSector>::operator()(
 void UpdatePosOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {
-    sector::update_sample_points(data, data.sim().time().current_time());
+    sector::update_sample_points(data, data.info().sample_time);
 }
 
 void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
+{
+    sector::prescribe_motion(data);
+}
+
+void PredictLoadsOp<ActuatorSector, ActSrcSector>::operator()(
+    ActuatorSector::DataType& data)
+{
+    ComputeLoadsOp<ActuatorSector, ActSrcSector>()(data);
+}
+
+} // namespace kynema_sgf::actuator::ops
+
+namespace kynema_sgf::actuator::sector {
+
+void prescribe_motion(ActuatorSector::DataType& data)
 {
     auto& meta = data.meta();
     auto& grid = data.grid();
@@ -847,6 +859,10 @@ void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
         }
     }
 }
+
+} // namespace kynema_sgf::actuator::sector
+
+namespace kynema_sgf::actuator::ops {
 
 void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)

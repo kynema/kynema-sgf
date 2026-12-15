@@ -405,8 +405,9 @@ ActuatorSector
 """"""""""""""
 
 The ``ActuatorSector`` model represents rotating blades by computing blade
-loads at the midpoint blade locations and sweeping those loads through the time
-step during Gaussian projection. If the time step is small enough, the adaptive
+loads with the blade kinematics at the midpoint of the time step and sweeping
+those loads through the time step during Gaussian projection. The velocity for
+the loads is sampled at the blade positions at the start of the time step. If the time step is small enough, the adaptive
 swept quadrature uses one point per radial station and the model naturally
 reduces to an actuator-line-like projection.
 

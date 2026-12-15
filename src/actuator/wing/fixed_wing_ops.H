@@ -260,12 +260,17 @@ airfoil_lookup<FixedWing>(FixedWing::DataType& data)
     return *data.meta().aflookup;
 }
 
-// Note: inline is necessary here to avoid duplicate symbol errors
 template <>
 inline void write_checkpoint<FixedWing>(
     typename FixedWing::DataType& data, const std::string& chkname)
 {
     wing::write_checkpoint<FixedWing>(data, chkname);
+}
+
+template <>
+inline void stage_checkpoint<FixedWing>(typename FixedWing::DataType& data)
+{
+    wing::stage_checkpoint<FixedWing>(data);
 }
 
 } // namespace kynema_sgf::actuator::ops
