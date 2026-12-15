@@ -69,24 +69,52 @@ ComponentView make_component_view(typename T::DataType& data)
     return view;
 }
 
+// FLLC restart state from before the post-advance update (wing root)
+template <typename T>
+void stage_checkpoint(typename T::DataType& data)
+{
+    auto& wdata = data.meta();
+    if (!data.info().is_root_proc) {
+        return;
+    }
+    wdata.chk_staged = true;
+    if (!wdata.fllc || !wdata.fllc->initialized) {
+        wdata.chk_fllc.reset();
+        return;
+    }
+    wdata.chk_fllc = std::make_unique<FLLCData>(*(wdata.fllc));
+    const auto& view = wdata.component_view;
+    wdata.chk_vel_rel.assign(view.vel_rel.begin(), view.vel_rel.end());
+    wdata.chk_force.assign(view.force.begin(), view.force.end());
+}
+
 /* Write the FLLC state of a wing into a checkpoint
  *
  *  FLLC state, plus relative velocity and force at the actuator points
- *  (inputs to the next lift). Wing root only; nothing before the FLLC starts.
+ *  (inputs to the next lift); staged if available, else current. Wing root
+ *  only; nothing before the FLLC starts.
  */
 template <typename T>
 void write_checkpoint(typename T::DataType& data, const std::string& chkname)
 {
     auto& wdata = data.meta();
-    if (!data.info().is_root_proc || !wdata.fllc || !wdata.fllc->initialized) {
+    const auto* fllc =
+        wdata.chk_staged ? wdata.chk_fllc.get() : wdata.fllc.get();
+    if (!data.info().is_root_proc || (fllc == nullptr) || !fllc->initialized) {
         return;
     }
 
     auto os = restart::create_file(
         chkname, data.info().label, data.sim().time().new_time());
-    fllc_write_state(os, *(wdata.fllc));
-    restart::write_list(os, "relative_velocity", wdata.component_view.vel_rel);
-    restart::write_list(os, "force", wdata.component_view.force);
+    fllc_write_state(os, *fllc);
+    if (wdata.chk_staged) {
+        restart::write_list(os, "relative_velocity", wdata.chk_vel_rel);
+        restart::write_list(os, "force", wdata.chk_force);
+    } else {
+        restart::write_list(
+            os, "relative_velocity", wdata.component_view.vel_rel);
+        restart::write_list(os, "force", wdata.component_view.force);
+    }
     restart::close_file(os, chkname, data.info().label);
 }
 
@@ -142,6 +170,7 @@ struct UseDefaultOp
     static constexpr bool update_fields = true;
     static constexpr bool prescribe_motion = true;
     static constexpr bool compute_loads = true;
+    static constexpr bool predict_loads = true;
     static constexpr bool advance_model = true;
     static constexpr bool process_outputs = true;
 };
@@ -389,6 +418,20 @@ struct ComputeLoadsOp<
             }
         }
         wdata.at_first_force_call = false;
+    }
+};
+
+template <typename ActTrait>
+struct PredictLoadsOp<
+    ActTrait,
+    ActSrcLine,
+    typename std::enable_if_t<
+        std::is_base_of_v<WingType, ActTrait> &&
+        UseDefaultOp<ActTrait, ActSrcLine>::predict_loads>>
+{
+    void operator()(typename ActTrait::DataType& data)
+    {
+        ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
     }
 };
 

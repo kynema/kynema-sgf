@@ -59,6 +59,18 @@ struct PrescribeModelMotionOp
 template <typename ActTrait, typename SrcTrait, typename = void>
 struct ComputeLoadsOp;
 
+/* Loads for the coming step, after PrescribeModelMotionOp and before
+ *  AdvanceModelOp
+ *
+ *  Prescribed motion: loads with the motion of the step. Solved motion:
+ *  loads at t^{n+1} for the solver. Default: nothing.
+ */
+template <typename ActTrait, typename SrcTrait, typename = void>
+struct PredictLoadsOp
+{
+    void operator()(typename ActTrait::DataType& /*data*/) {}
+};
+
 /* Advance the actuator model by one CFD time step. */
 template <typename ActTrait, typename SrcTrait, typename = void>
 struct AdvanceModelOp;
@@ -130,6 +142,12 @@ void determine_root_proc(
  */
 template <typename T>
 void write_checkpoint(typename T::DataType& data, const std::string& chkname);
+
+/* Restart data from before the post-advance load computation (every rank).
+ *  Default: nothing.
+ */
+template <typename T>
+void stage_checkpoint(typename T::DataType& data);
 
 } // namespace kynema_sgf::actuator::ops
 
