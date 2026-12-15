@@ -95,16 +95,23 @@ DragForcing::DragForcing(const CFDSim& sim)
     , m_velocity(sim.repo().get_field("velocity"))
 {
     amrex::ParmParse pp("DragForcing");
-    pp.query("drag_coefficient", m_drag_coefficient);
-    pp.query("terrain_use_original_implementation", m_do_original_terrain);
-    m_limit_terrain_original = m_do_original_terrain;
-    pp.query("terrain_use_original_limiter", m_limit_terrain_original);
-    pp.query("terrain_use_temporal_limiter", m_limit_terrain_temporal);
-    pp.query("max_drag_coefficient", m_cd_max);
-    pp.query("minimum_z0", m_min_z0);
-    pp.query("sponge_strength", m_sponge_strength);
+    m_ib_method = drag_forcing_ib_method();
+    if (m_ib_method == IBMethod::StairStep) {
+        query_stair_step_param("drag_coefficient", m_drag_coefficient);
+        query_stair_step_param(
+            "terrain_use_original_implementation", m_do_original_terrain);
+        m_limit_terrain_original = m_do_original_terrain;
+        query_stair_step_param(
+            "terrain_use_original_limiter", m_limit_terrain_original);
+        query_stair_step_param(
+            "terrain_use_temporal_limiter", m_limit_terrain_temporal);
+        query_stair_step_param("max_drag_coefficient", m_cd_max);
+        query_stair_step_param("minimum_z0", m_min_z0);
+        query_stair_step_param("bc_forcing_time_factor", m_bc_time_factor);
+        query_stair_step_param("is_laminar", m_is_laminar);
+    }
     pp.query("terrain_forcing_time_factor", m_terrain_time_factor);
-    pp.query("bc_forcing_time_factor", m_bc_time_factor);
+    pp.query("sponge_strength", m_sponge_strength);
     pp.query("sponge_density", m_sponge_density);
     pp.query("sponge_west", m_sponge_west);
     pp.query("sponge_east", m_sponge_east);
@@ -123,7 +130,6 @@ DragForcing::DragForcing(const CFDSim& sim)
         pp.get("sponge_distance_north", m_sponge_distance_north);
     }
 
-    pp.query("is_laminar", m_is_laminar);
     const auto& phy_mgr = m_sim.physics_manager();
     amrex::ParmParse pp_abl("ABL");
     pp_abl.query("minimum_vertical_position", m_min_z);
@@ -282,8 +288,12 @@ void DragForcing::operator()(
 
     const int nwvals = static_cast<int>(m_wind_heights.size());
 
+    // Near-wall forcing in terrain_drag cells is specific to stair_step
     const int has_terrain_drag =
-        this->m_sim.repo().int_field_exists("terrain_drag") ? 1 : 0;
+        (m_ib_method == IBMethod::StairStep &&
+         this->m_sim.repo().int_field_exists("terrain_drag"))
+            ? 1
+            : 0;
     const int has_terrainz0 =
         this->m_sim.repo().field_exists("terrainz0") ? 1 : 0;
     const int has_terrain_damping =

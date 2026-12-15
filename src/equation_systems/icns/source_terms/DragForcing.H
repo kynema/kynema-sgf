@@ -5,11 +5,65 @@
 #include "src/core/SimTime.H"
 #include "src/CFDSim.H"
 #include "src/utilities/constants.H"
+#include "AMReX_ParmParse.H"
+#include "AMReX_Print.H"
+#include "AMReX_String.H"
 #include "AMReX_REAL.H"
 
 using namespace amrex::literals;
 
 namespace kynema_sgf::pde::icns {
+
+//! Immersed boundary forcing methods available in DragForcing
+enum class IBMethod { StairStep };
+
+//! Return the immersed boundary method selected by DragForcing.ib_method
+inline IBMethod drag_forcing_ib_method()
+{
+    amrex::ParmParse pp("DragForcing");
+    std::string method{"stair_step"};
+    pp.query("ib_method", method);
+    method = amrex::toLower(method);
+    if (method == "stair_step") {
+        return IBMethod::StairStep;
+    }
+    amrex::Abort(
+        "DragForcing: invalid ib_method '" + method +
+        "'. Valid options are: stair_step");
+    return IBMethod::StairStep;
+}
+
+/** Query a parameter specific to the stair_step immersed boundary method
+ *
+ *  Reads DragForcing.stair_step.<name>. The legacy DragForcing.<name> is
+ *  still accepted with a deprecation warning; the new option takes
+ *  precedence if both are present.
+ */
+template <typename T>
+inline void query_stair_step_param(const std::string& name, T& value)
+{
+    amrex::ParmParse pp_new("DragForcing.stair_step");
+    amrex::ParmParse pp_old("DragForcing");
+    if (pp_new.contains(name)) {
+        pp_new.get(name, value);
+        if (pp_old.contains(name)) {
+            amrex::Print()
+                << "WARNING: DragForcing." << name
+                << " option has been deprecated in favor of "
+                   "DragForcing.stair_step."
+                << name
+                << ". Ignoring the deprecated option in favor of the "
+                   "DragForcing.stair_step option."
+                << '\n';
+        }
+    } else if (pp_old.contains(name)) {
+        amrex::Print() << "WARNING: DragForcing." << name
+                       << " option has been deprecated in favor of "
+                          "DragForcing.stair_step."
+                       << name << ". Please replace this option." << '\n';
+        pp_old.get(name, value);
+    }
+}
 
 /* Adds the forcing term to include the presence of immersed boundary */
 class DragForcing : public MomentumSource::Register<DragForcing>
@@ -31,6 +85,7 @@ private:
     const Field& m_velocity;
     const Field* m_target_vel{nullptr};
     const Field* m_target_levelset{nullptr};
+    IBMethod m_ib_method{IBMethod::StairStep};
     std::string m_1d_rans;
     amrex::Vector<amrex::Real> m_wind_heights;
     amrex::Vector<amrex::Real> m_u_values;

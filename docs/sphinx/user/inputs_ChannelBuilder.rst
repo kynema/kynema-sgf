@@ -66,7 +66,9 @@ Currently, this is done by including the `DragForcing` source term in
 
    If enabled, initializes an integer field named ``terrain_drag`` based on the
    terrain blanking pattern. Cells above or below blanked terrain are flagged to
-   support the wall modeling approach in the DragForcing source term. 
+   support the wall modeling approach in the DragForcing source term. This option
+   is specific to the ``stair_step`` immersed boundary method and requires
+   :input_param:`DragForcing.ib_method` to be ``stair_step``.
 
 .. input_param:: ChannelBuilder.segment_labels
 

@@ -40,7 +40,8 @@ MultiPhase.density_fluid2=1.225
 
 ICNS.source_terms = GravityForcing DragForcing
 ICNS.use_perturb_pressure = 1
-DragForcing.is_laminar    = 1
+DragFporcing.ib_method = stair_step
+DragForcing.stair_step.is_laminar = 1
 
 #¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨#
 #        ADAPTIVE MESH REFINEMENT       #
