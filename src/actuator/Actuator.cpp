@@ -126,9 +126,8 @@ void Actuator::post_init_actions()
     update_actuator_and_container_positions(m_sim.time().current_time());
     sample_fields();
     update_actuator_data_from_particles();
-    compute_actuator_loads();
     prescribe_actuator_motion();
-    predict_actuator_loads();
+    compute_actuator_loads();
     communicate_actuator_data();
     accumulate_actuator_source_terms_for_fluid();
     prepare_outputs();

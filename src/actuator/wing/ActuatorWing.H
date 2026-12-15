@@ -83,11 +83,6 @@ struct WingBaseData
     VecList chk_vel_rel;
     VecList chk_force;
 
-    // Restart state, applied at the next FLLC update (UpdateFieldsOp)
-    std::unique_ptr<FLLCData> rst_fllc;
-    VecList rst_vel_rel;
-    VecList rst_force;
-
     // True until the first force computation (at the checkpoint time on
     // restart, when restart data are read)
     bool at_first_force_call{true};

@@ -120,8 +120,7 @@ void write_checkpoint(typename T::DataType& data, const std::string& chkname)
 
 /* Read the FLLC state of a wing from the restart checkpoint
  *
- *  Read on every process that computes the wing forces; applied by
- *  apply_restart_state.
+ *  Read on every process that computes the wing forces.
  *
  *  Returns False, with nothing changed, when there is no state for this wing
  *  and time, or it is for other points, positions or FLLC inputs
@@ -147,33 +146,13 @@ bool read_checkpoint(typename T::DataType& data, const std::string& chkname)
         return false;
     }
 
-    wdata.rst_fllc = std::make_unique<FLLCData>(fllc);
-    wdata.rst_vel_rel = std::move(vel_rel);
-    wdata.rst_force = std::move(force);
-    return true;
-}
-
-/* Apply the FLLC restart state, if any
- *
- *  Just before the first FLLC update: earlier load computations overwrite
- *  the relative velocity and force.
- */
-template <typename T>
-void apply_restart_state(typename T::DataType& data)
-{
-    auto& wdata = data.meta();
-    if (!wdata.rst_fllc) {
-        return;
-    }
-    *(wdata.fllc) = *(wdata.rst_fllc);
+    *(wdata.fllc) = fllc;
     auto& view = wdata.component_view;
-    for (int i = 0; i < static_cast<int>(wdata.rst_vel_rel.size()); ++i) {
-        view.vel_rel[i] = wdata.rst_vel_rel[i];
-        view.force[i] = wdata.rst_force[i];
+    for (int i = 0; i < static_cast<int>(npts); ++i) {
+        view.vel_rel[i] = vel_rel[i];
+        view.force[i] = force[i];
     }
-    wdata.rst_fllc.reset();
-    wdata.rst_vel_rel.clear();
-    wdata.rst_force.clear();
+    return true;
 }
 
 } // namespace wing
@@ -226,7 +205,6 @@ struct UpdateFieldsOp<
     {
         auto& meta = data.meta();
         if (meta.fllc) {
-            actuator::wing::apply_restart_state<ActTrait>(data);
             FLLCOp()(meta.component_view, *(meta.fllc));
         }
     }
@@ -395,10 +373,9 @@ struct ComputeLoadsOp<
                     io.restart_file(), data.info().label, time.current_time());
             }
 
-            // Sampled fluid time, not current_time()
             const bool due =
                 !(wdata.fllc->initialized) &&
-                (data.info().sample_time > wdata.fllc->fllc_start_time);
+                (time.current_time() > wdata.fllc->fllc_start_time);
             const bool waits = due && restart_call && !has_state;
             const bool started = due && !waits;
             if (started) {
