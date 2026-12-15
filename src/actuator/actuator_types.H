@@ -185,6 +185,9 @@ struct ActInfo
     // actuator point
     bool sample_vel_in_proc{false};
 
+    // Time of the sampled fluid (set by Actuator before UpdatePosOp)
+    amrex::Real sample_time{0.0_rt};
+
     ActInfo(std::string label_in, const int id_in)
         : label(std::move(label_in)), id(id_in)
     {}
