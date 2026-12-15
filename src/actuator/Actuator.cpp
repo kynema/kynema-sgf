@@ -138,6 +138,11 @@ void Actuator::post_regrid_actions()
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::post_regrid_actions");
 
+    std::vector<bool> was_in_proc(m_actuators.size());
+    for (size_t i = 0; i < m_actuators.size(); ++i) {
+        was_in_proc[i] = m_actuators[i]->info().actuator_in_proc;
+    }
+
     const bool compute_root_proc =
         std::ranges::any_of(m_actuators, [](const auto& act) {
             return act->info().root_proc == -1;
@@ -158,6 +163,48 @@ void Actuator::post_regrid_actions()
     }
 
     setup_particle_container();
+
+    m_new_in_proc.assign(m_actuators.size(), false);
+    int any_new = 0;
+    for (size_t i = 0; i < m_actuators.size(); ++i) {
+        m_new_in_proc[i] =
+            !was_in_proc[i] && m_actuators[i]->info().actuator_in_proc;
+        if (m_new_in_proc[i]) {
+            any_new = 1;
+        }
+    }
+    amrex::ParallelDescriptor::ReduceIntMax(any_new);
+    if (any_new == 0) {
+        m_new_in_proc.clear();
+    }
+}
+
+/* Loads at t^n for actuators that entered a rank in the last regrid.
+ *
+ *  Sampling is collective; only the new ranks update fields and compute loads,
+ *  so existing ranks keep their loads (no repeated FLLC update).
+ */
+void Actuator::compute_loads_on_new_procs()
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::compute_loads_on_new_procs");
+
+    m_container->reset_container();
+    update_actuator_and_container_positions(m_sim.time().current_time());
+    sample_fields();
+
+    auto& pinfo = m_container->m_data;
+    for (int i = 0, ic = 0; i < pinfo.num_objects; ++i) {
+        const auto ig = pinfo.global_id[i];
+        if (m_new_in_proc[ig]) {
+            const auto vel = ::kynema_sgf::utils::slice(
+                pinfo.velocity, ic, pinfo.num_pts[i]);
+            const auto density =
+                ::kynema_sgf::utils::slice(pinfo.density, ic, pinfo.num_pts[i]);
+            m_actuators[ig]->update_fields(vel, density);
+            m_actuators[ig]->compute_loads();
+        }
+        ic += pinfo.num_pts[i];
+    }
 }
 
 /* Before the fluid step t^n -> t^{n+1}
@@ -175,8 +222,11 @@ void Actuator::pre_advance_work()
         sample_fields();
         update_actuator_data_from_particles();
         compute_actuator_loads();
+    } else if (!m_new_in_proc.empty()) {
+        compute_loads_on_new_procs();
     }
     m_loads_current = false;
+    m_new_in_proc.clear();
 
     prescribe_actuator_motion();
     predict_actuator_loads();

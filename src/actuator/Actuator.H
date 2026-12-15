@@ -96,6 +96,8 @@ private:
 
     void communicate_turbine_io();
 
+    void compute_loads_on_new_procs();
+
     CFDSim& m_sim;
 
     Field& m_act_source;
@@ -107,6 +109,9 @@ private:
     // Loads match the current fluid; false after init/restart (first
     // pre_advance_work resamples)
     bool m_loads_current{false};
+
+    // Actuators that entered this rank in the last regrid (no loads yet)
+    std::vector<bool> m_new_in_proc;
 };
 
 } // namespace actuator
