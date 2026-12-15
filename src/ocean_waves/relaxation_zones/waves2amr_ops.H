@@ -262,12 +262,15 @@ void report_reconstruction(
 {
     if (stats.selections == wdata.reported_selection) return;
     wdata.reported_selection = stats.selections;
-    amrex::AllPrint() << "OceanWaves: rank "
-                      << amrex::ParallelDescriptor::MyProc()
-                      << " reconstruction " << stats.method << ", local nodes "
-                      << nx << " x " << ny << ", accounted scratch "
-                      << stats.scratch_bytes << " bytes, calibrated transform "
-                      << stats.seconds << " s\n";
+    amrex::AllPrint out;
+    out << "OceanWaves: rank " << amrex::ParallelDescriptor::MyProc()
+        << " reconstruction " << stats.method << ", local nodes " << nx << " x "
+        << ny << ", accounted scratch " << stats.scratch_bytes << " bytes";
+    if (wdata.reconstruction_options.method == "pruned_deterministic") {
+        out << ", deterministic selection\n";
+    } else {
+        out << ", calibrated transform " << stats.seconds << " s\n";
+    }
 }
 
 void reconstruct_ocean_samples(
@@ -589,8 +592,11 @@ struct ReadInputsOp<W2AWaves>
             static_cast<std::size_t>(scratch_mb * 1024. * 1024.);
         if (wdata.reconstruction_options.method != "auto" &&
             wdata.reconstruction_options.method != "full" &&
-            wdata.reconstruction_options.method != "pruned") {
-            amrex::Abort("fft_reconstruction must be auto, full, or pruned");
+            wdata.reconstruction_options.method != "pruned" &&
+            wdata.reconstruction_options.method != "pruned_deterministic") {
+            amrex::Abort(
+                "fft_reconstruction must be auto, full, pruned, or "
+                "pruned_deterministic");
         }
 
         // Default fftw_plan is deterministic
@@ -814,6 +820,12 @@ struct ReadInputsOp<W2AWaves>
                 ? FFTW_EXHAUSTIVE
             : plan_f == modes_hosgrid::planner_flags::measure ? FFTW_MEASURE
                                                               : FFTW_ESTIMATE;
+        if (options.method == "pruned_deterministic" &&
+            options.planner_flags != FFTW_ESTIMATE) {
+            amrex::Abort(
+                "fft_reconstruction = pruned_deterministic requires "
+                "fftw_planner_flag = estimate");
+        }
         if (wdata.is_ocean) {
             wdata.reconstruction =
                 std::make_unique<modes_hosgrid::OceanReconstruction>(
