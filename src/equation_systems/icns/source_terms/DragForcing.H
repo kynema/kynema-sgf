@@ -10,12 +10,14 @@
 #include "AMReX_String.H"
 #include "AMReX_REAL.H"
 
+#include <cstdint>
+
 using namespace amrex::literals;
 
 namespace kynema_sgf::pde::icns {
 
 //! Immersed boundary forcing methods available in DragForcing
-enum class IBMethod { StairStep };
+enum class IBMethod : std::uint8_t { StairStep };
 
 //! Return the immersed boundary method selected by DragForcing.ib_method
 inline IBMethod drag_forcing_ib_method()
