@@ -77,6 +77,12 @@ struct WingBaseData
     // Data structure required for passing data to the FLLC
     ComponentView component_view;
 
+    // Staged restart state (wing::stage_checkpoint). Wing root.
+    bool chk_staged{false};
+    std::unique_ptr<FLLCData> chk_fllc;
+    VecList chk_vel_rel;
+    VecList chk_force;
+
     // True until the first force computation (at the checkpoint time on
     // restart, when restart data are read)
     bool at_first_force_call{true};

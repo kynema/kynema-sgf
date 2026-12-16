@@ -129,9 +129,8 @@ protected:
         ::kynema_sgf::actuator::ActuatorSector,
         ::kynema_sgf::actuator::ActSrcSector>;
 
-    // Sector advanced into a time step with a large rotation per step: the
-    // velocity is sampled at the start of the step and the motion of the step
-    // is prescribed, as in Actuator::pre_advance_work
+    // Sector one step in: large rotation per step, sampled at the step start,
+    // motion prescribed
     std::unique_ptr<SectorModel> stepped_sector(
         const amrex::Real omega,
         const amrex::Vector<amrex::Real>& body_angular_velocity,
@@ -151,6 +150,8 @@ protected:
             amrex::ParmParse pp_r("Actuator.R1");
             pp_r.addarr("angular_velocity", body_angular_velocity);
         }
+        // Nonzero start time, so a missing sample time is caught
+        sim().time().set_restart_time(5, 5.0e-3_rt);
         auto sector = std::make_unique<SectorModel>(sim(), "R1", 0);
         sector->read_inputs(
             act::utils::ActParser("Actuator.ActuatorSector", "Actuator.R1"));
@@ -160,6 +161,8 @@ protected:
         sim().time().advance_time();
         ::kynema_sgf::actuator::VecList pos(sector->grid().vel_pos.size());
         auto pos_slice = ::kynema_sgf::utils::slice(pos, 0);
+        // Set by Actuator in a simulation
+        sector->info().sample_time = sim().time().current_time();
         sector->update_positions(pos_slice);
         sector->prescribe_model_motion();
         return sector;
@@ -207,7 +210,6 @@ protected:
         const int nvel = meta.num_blades * nr;
         const vs::Vector u_inf{3.0_rt, -2.0_rt, 1.5_rt};
         constexpr amrex::Real swirl = 4.0_rt;
-        constexpr amrex::Real tol = 1.0e-9_rt;
 
         for (const bool with_swirl : {false, true}) {
             act::VecList vel(nvel);
@@ -242,6 +244,9 @@ protected:
                 for (int ir = 0; ir < nr; ++ir) {
                     const int ip = (ib * nr) + ir;
                     const auto rel = expected_vel[ip] - meta.blade_velocity[ip];
+                    // Relative to the velocity magnitude (O(10) here)
+                    const amrex::Real tol = kynema_sgf::constants::TIGHT_TOL *
+                                            (1.0_rt + vs::mag(rel));
                     EXPECT_NEAR(meta.vel_rel[ip].x(), rel & e_theta, tol)
                         << "blade " << ib << " station " << ir << " swirl "
                         << with_swirl;
@@ -675,7 +680,7 @@ TEST_F(ActuatorSectorTest, fixed_epsilon_input)
 
     const auto& meta = sector.meta();
     for (const auto eps : meta.epsilon_profile) {
-        EXPECT_NEAR(eps, 0.004_rt, 1.0e-14_rt);
+        EXPECT_NEAR(eps, 0.004_rt, kynema_sgf::constants::TIGHT_TOL);
     }
 
     remove_file(m_afname);
@@ -702,7 +707,9 @@ TEST_F(ActuatorSectorTest, epsilon_chord_uses_minimum)
     for (int i = 0; i < static_cast<int>(meta.epsilon_profile.size()); ++i) {
         const amrex::Real expected =
             amrex::max(0.004_rt, 0.25_rt * meta.chord[i]);
-        EXPECT_NEAR(meta.epsilon_profile[i], expected, 1.0e-14_rt);
+        EXPECT_NEAR(
+            meta.epsilon_profile[i], expected,
+            kynema_sgf::constants::TIGHT_TOL);
     }
 
     remove_file(m_afname);

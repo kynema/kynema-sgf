@@ -46,6 +46,10 @@ void write_checkpoint(
     [[maybe_unused]] const std::string& chkname)
 {}
 
+template <typename T>
+void stage_checkpoint([[maybe_unused]] typename T::DataType& data)
+{}
+
 } // namespace kynema_sgf::actuator::ops
 
 #endif /* ACTUATOR_OPSI_H */
