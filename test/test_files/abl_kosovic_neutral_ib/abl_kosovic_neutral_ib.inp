@@ -63,6 +63,7 @@ Temperature.source_terms = DragTempForcing
 RayleighDamping.force_coord_directions= 0 0 1
 DragForcing.ib_method = stair_step
 DragForcing.stair_step.terrain_use_original_implementation = 1
+DragForcing.stair_step.wall_model = log_law
 DragForcing.sponge_strength = 0
 #CoriolisForcing.east_vector                 = 1.0 0.0 0.0
 #CoriolisForcing.latitude                    = 45.0

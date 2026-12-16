@@ -195,9 +195,20 @@ ChannelBuilder::ChannelBuilder(CFDSim& sim)
     }
 
     pp.query("initialize_drag_cells", m_initialize_drag);
+    const auto ib_method = pde::icns::drag_forcing_ib_method();
+    // The stair_step log-law wall model needs the terrain_drag cells
+    if (ib_method == pde::icns::IBMethod::StairStep &&
+        pde::icns::stair_step_wall_model() ==
+            pde::icns::StairStepWallModel::LogLaw) {
+        if (pp.contains("initialize_drag_cells") && !m_initialize_drag) {
+            amrex::Abort(
+                "ChannelBuilder: initialize_drag_cells = false conflicts "
+                "with DragForcing.stair_step.wall_model = log_law");
+        }
+        m_initialize_drag = true;
+    }
     if (m_initialize_drag) {
-        if (pde::icns::drag_forcing_ib_method() !=
-            pde::icns::IBMethod::StairStep) {
+        if (ib_method != pde::icns::IBMethod::StairStep) {
             amrex::Abort(
                 "ChannelBuilder: initialize_drag_cells is only supported "
                 "with DragForcing.ib_method = stair_step");

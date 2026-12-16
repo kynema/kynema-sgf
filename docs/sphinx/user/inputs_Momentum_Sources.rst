@@ -184,12 +184,12 @@ Section: Momentum Sources
    by blanked cells and wall effects are modeled in the cells adjacent to the
    terrain (the ``terrain_drag`` mask). Parameters specific to a method are
    specified under ``DragForcing.<ib_method>.<parameter>``, e.g.,
-   ``DragForcing.stair_step.is_laminar``.
+   ``DragForcing.stair_step.wall_model``.
 
    .. note::
 
       The ``stair_step`` parameters were previously specified directly under
-      ``DragForcing`` (e.g., ``DragForcing.is_laminar``). These names are
+      ``DragForcing`` (e.g., ``DragForcing.minimum_z0``). These names are
       deprecated; they are still accepted with a warning, but the
       ``DragForcing.stair_step`` name takes precedence when both are given.
 
@@ -316,12 +316,29 @@ Section: Momentum Sources
 
    This value is specified as a positive value when the inflow y-velocity is >=0.
 
-.. input_param:: DragForcing.stair_step.is_laminar
+.. input_param:: DragForcing.stair_step.wall_model
 
-   **type:** Boolean, optional, default = false
+   **type:** String, optional, default = none
 
-   Disables the terrain-wall drag contribution associated with the
-   ``terrain_drag`` mask when set to true. Sponge forcing behavior is unchanged by this option.
+   Selects the near-wall model applied in the cells flagged by the
+   ``terrain_drag`` mask (immediately above or below the terrain). Options are:
+
+   - ``log_law``: forces the lateral velocity components toward a log-law
+     profile based on :input_param:`DragForcing.stair_step.minimum_z0` (or the
+     ``terrainz0`` field) and :input_param:`DragForcing.stair_step.bc_forcing_time_factor`.
+   - ``none``: no near-wall model is applied.
+
+   When set to ``log_law`` together with the ``ChannelBuilder`` physics,
+   :input_param:`ChannelBuilder.initialize_drag_cells` is enabled automatically.
+
+   .. note::
+
+      This option replaces the deprecated ``DragForcing.is_laminar``.
+      ``is_laminar = false`` corresponds to ``wall_model = log_law`` and
+      ``is_laminar = true`` corresponds to ``wall_model = none``. Previously,
+      the wall model was applied unless ``is_laminar = true``; it is now off
+      unless ``wall_model = log_law`` is specified. ``is_laminar`` is still
+      accepted with a warning, but it cannot be combined with ``wall_model``.
 
 .. input_param:: DragForcing.wave_model_inviscid_form_drag
 
