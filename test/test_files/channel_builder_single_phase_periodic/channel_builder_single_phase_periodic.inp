@@ -25,6 +25,8 @@ turbulence.model = Laminar
 
 incflo.physics = ChannelBuilder
 ICNS.source_terms = BodyForce DragForcing
+DragForcing.ib_method = stair_step
+DragForcing.stair_step.wall_model = none
 BodyForce.magnitude = 0.1 0 0
 ChannelBuilder.segment_labels = s1 s2 s3 s4 s5
 
