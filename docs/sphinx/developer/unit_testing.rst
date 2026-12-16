@@ -76,7 +76,7 @@ input value, we would write a unit test as shown below:
 
 .. code-block:: c++
 
-   //! Return the square of the number
+   // Return the square of the number
    double square(double x)
    {
        return x * x;
@@ -105,7 +105,7 @@ and, 2. it throws an error for negative numbers. The following code shows this e
 
 .. code-block:: c++
 
-   //! Return the square root of a number
+   // Return the square root of a number
    double square_root(double x)
    {
        if (x < 0)

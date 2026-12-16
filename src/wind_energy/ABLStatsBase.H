@@ -16,8 +16,8 @@ class ABLMesoForcingTemp;
 }
 
 enum class ABLStatsMode : std::uint8_t {
-    computed = 0, //! Computed using planar averages
-    prescribed    //! Prescribed as user inputs
+    computed = 0, // Computed using planar averages
+    prescribed    // Prescribed as user inputs
 };
 
 class ABLStatsBase
