@@ -756,10 +756,12 @@ void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
     sector::prescribe_motion(data);
 }
 
+// Loads with the kinematics prescribed for the step: at t^{n+1/2} (mixed) or
+// at t^n (first, second)
 void PredictLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {
-    ComputeLoadsOp<ActuatorSector, ActSrcSector>()(data);
+    ComputeLoadsOp<ActuatorSector, ActSrcSector>::evaluate(data);
 }
 
 } // namespace kynema_sgf::actuator::ops
@@ -790,30 +792,10 @@ void project_section_loads(
     }
 }
 
-void prescribe_motion(ActuatorSector::DataType& data)
+void set_load_kinematics(
+    ActuatorSector::DataType& data, const amrex::Real tload)
 {
     auto& meta = data.meta();
-    auto& grid = data.grid();
-    const auto& time = data.sim().time();
-    const amrex::Real t0 = time.current_time();
-    const amrex::Real dt = sector::timestep_width(data.sim());
-    const amrex::Real tmid = t0 + (0.5_rt * dt);
-    meta.azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tmid);
-    meta.delta_azimuth =
-        meta.rotor_motion->azimuth(meta.rotor_index, time.new_time()) -
-        meta.rotor_motion->azimuth(meta.rotor_index, time.current_time());
-    meta.midpoint_orientation = meta.body_motion->orientation(tmid);
-    const auto body_position = meta.body_motion->position(tmid);
-    meta.translation_velocity = meta.body_motion->translation_velocity(tmid);
-    meta.rotor_angular_velocity = meta.body_motion->angular_velocity(tmid);
-    const auto hub_offset = meta.midpoint_orientation & meta.body_offset;
-    meta.center = body_position + hub_offset;
-    meta.omega = meta.rotor_motion->omega(meta.rotor_index, tmid);
-
-    // Kinematics of the load evaluation: at the midpoint (mixed) or at t^n,
-    // the time of the sampled fluid velocity (first, second)
-    const bool mixed = data.info().load_accuracy == LoadAccuracy::mixed;
-    const amrex::Real tload = mixed ? tmid : t0;
     meta.load_azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tload);
     meta.load_orientation = meta.body_motion->orientation(tload);
     meta.load_omega = meta.rotor_motion->omega(meta.rotor_index, tload);
@@ -844,6 +826,33 @@ void prescribe_motion(ActuatorSector::DataType& data)
                 load_translation_velocity + frame_vel + spin_vel;
         }
     }
+}
+
+void prescribe_motion(ActuatorSector::DataType& data)
+{
+    auto& meta = data.meta();
+    auto& grid = data.grid();
+    const auto& time = data.sim().time();
+    const amrex::Real t0 = time.current_time();
+    const amrex::Real dt = sector::timestep_width(data.sim());
+    const amrex::Real tmid = t0 + (0.5_rt * dt);
+    meta.azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tmid);
+    meta.delta_azimuth =
+        meta.rotor_motion->azimuth(meta.rotor_index, time.new_time()) -
+        meta.rotor_motion->azimuth(meta.rotor_index, time.current_time());
+    meta.midpoint_orientation = meta.body_motion->orientation(tmid);
+    const auto body_position = meta.body_motion->position(tmid);
+    meta.translation_velocity = meta.body_motion->translation_velocity(tmid);
+    meta.rotor_angular_velocity = meta.body_motion->angular_velocity(tmid);
+    const auto hub_offset = meta.midpoint_orientation & meta.body_offset;
+    meta.center = body_position + hub_offset;
+    meta.omega = meta.rotor_motion->omega(meta.rotor_index, tmid);
+
+    // Kinematics of the load evaluation: at the midpoint (mixed) or at t^n,
+    // the time of the sampled fluid velocity (first, second)
+    const bool mixed = data.info().load_accuracy == LoadAccuracy::mixed;
+    sector::set_load_kinematics(data, mixed ? tmid : t0);
+    const int nr = static_cast<int>(meta.radius.size());
 
     int nforce = 0;
     const amrex::Real body_translation_speed =
@@ -902,6 +911,13 @@ void prescribe_motion(ActuatorSector::DataType& data)
 namespace kynema_sgf::actuator::ops {
 
 void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
+    ActuatorSector::DataType& data)
+{
+    sector::set_load_kinematics(data, data.info().sample_time);
+    evaluate(data);
+}
+
+void ComputeLoadsOp<ActuatorSector, ActSrcSector>::evaluate(
     ActuatorSector::DataType& data)
 {
     auto& meta = data.meta();
@@ -998,6 +1014,11 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
             meta.cd[ip] = cd;
             meta.thrust += fnormal * meta.dr[ir];
             meta.torque += ftheta * meta.radius[ir] * meta.dr[ir];
+            // Integrated loads at the load evaluation, about the rotor center
+            const auto section_force = force_on_fluid * meta.dr[ir];
+            meta.integrated_force = meta.integrated_force + section_force;
+            meta.integrated_moment = meta.integrated_moment +
+                                     ((e_r * meta.radius[ir]) ^ section_force);
         }
     }
 
@@ -1007,20 +1028,6 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     // behavior.
     meta.section_load = force_theta_normal;
     sector::project_section_loads(meta, meta.section_load, grid.force);
-    int iq = 0;
-    for (int ib = 0; ib < meta.num_blades; ++ib) {
-        for (int ir = 0; ir < nr; ++ir) {
-            const int ntheta = meta.theta_counts[ir];
-            for (int it = 0; it < ntheta; ++it) {
-                const auto& basis = meta.projection_basis[iq];
-                meta.integrated_force = meta.integrated_force + grid.force[iq];
-                meta.integrated_moment =
-                    meta.integrated_moment +
-                    ((basis.radial * meta.radius[ir]) ^ grid.force[iq]);
-                ++iq;
-            }
-        }
-    }
 }
 
 void ProcessOutputsOp<ActuatorSector, ActSrcSector>::read_io_options(

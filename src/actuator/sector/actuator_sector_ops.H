@@ -64,6 +64,9 @@ void build_gaussian_table(ActuatorSectorData& meta);
 
 amrex::Real timestep_width(const CFDSim& sim);
 
+// Rotor and body kinematics of the load evaluation, at time tload
+void set_load_kinematics(ActuatorSector::DataType& data, amrex::Real tload);
+
 // Force at the swept projection points of blade-section loads
 void project_section_loads(
     const ActuatorSectorData& meta, const VecList& loads, VecList& force);
@@ -167,7 +170,12 @@ struct PrescribeModelMotionOp<ActuatorSector, ActSrcSector>
 template <>
 struct ComputeLoadsOp<ActuatorSector, ActSrcSector>
 {
+    // Loads at the time of the sampled fluid velocity, with the rotor and
+    // body kinematics at that time
     void operator()(ActuatorSector::DataType& data);
+
+    // Loads with the current load kinematics
+    static void evaluate(ActuatorSector::DataType& data);
 };
 
 template <>

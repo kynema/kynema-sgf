@@ -276,7 +276,24 @@ struct ComputeLoadsOp<
         std::is_base_of_v<WingType, ActTrait> &&
         UseDefaultOp<ActTrait, ActSrcLine>::compute_loads>>
 {
+    // Loads at the time of the sampled fluid velocity, with the wing velocity
+    // and pitch at that time. Prescribing the next step's motion resets both.
     void operator()(typename ActTrait::DataType& data)
+    {
+        auto& wdata = data.meta();
+        const amrex::Real time = data.info().sample_time;
+        wdata.vel_tr = actuator::wing::wing_velocity_at(
+            wdata.vel_tr, time, wdata.motion_type, wdata.s_period,
+            wdata.s_vector);
+        if (!wdata.pitch_timetable_file.empty()) {
+            wdata.pitch = kynema_sgf::interp::linear_angle(
+                wdata.time_table, wdata.pitch_table, time, 360.0_rt);
+        }
+        evaluate(data);
+    }
+
+    // Loads with the current wing velocity and pitch
+    static void evaluate(typename ActTrait::DataType& data)
     {
         auto& grid = data.grid();
         auto& wdata = data.meta();
@@ -447,13 +464,16 @@ struct PredictLoadsOp<
 {
     void operator()(typename ActTrait::DataType& data)
     {
-        // Mixed: velocity and pitch of the wing at t^{n+1/2}, as prescribed
+        // Mixed: the wing velocity and pitch at t^{n+1/2}, as prescribed
         if (data.info().load_accuracy == LoadAccuracy::mixed) {
-            ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
+            ComputeLoadsOp<ActTrait, ActSrcLine>::evaluate(data);
             return;
         }
 
-        // Else at t^n, the time of the sampled fluid velocity
+        // Else at t^n, the time of the sampled fluid velocity. Recomputed
+        // (not kept from the last load computation) so that each step
+        // updates the filtered lifting line correction as often for every
+        // load accuracy.
         auto& wdata = data.meta();
         const amrex::Real time = data.sim().time().current_time();
         const auto vel_tr = wdata.vel_tr;
@@ -464,7 +484,7 @@ struct PredictLoadsOp<
             wdata.pitch = kynema_sgf::interp::linear_angle(
                 wdata.time_table, wdata.pitch_table, time, 360.0_rt);
         }
-        ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
+        ComputeLoadsOp<ActTrait, ActSrcLine>::evaluate(data);
         wdata.vel_tr = vel_tr;
         wdata.pitch = pitch;
     }

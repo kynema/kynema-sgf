@@ -162,7 +162,18 @@ void Actuator::post_init_actions()
     sample_fields();
     update_actuator_data_from_particles();
     prescribe_actuator_motion();
-    compute_actuator_loads();
+    // Prescribed motion: the loads with the first step's kinematics, as in
+    // pre_advance_work. The load history and the structure start in the
+    // first step.
+    for (auto& ac : m_actuators) {
+        if (ac->info().actuator_in_proc) {
+            if (ac->has_mixed_load_accuracy()) {
+                ac->predict_loads();
+            } else {
+                ac->compute_loads();
+            }
+        }
+    }
     communicate_actuator_data();
     accumulate_actuator_source_terms_for_fluid();
     prepare_outputs();
@@ -279,19 +290,12 @@ void Actuator::pre_advance_work()
     communicate_turbine_io();
 }
 
-/* After the fluid step t^n -> t^{n+1}: outputs, then sampling and loads at
- *  t^{n+1}
+/* After the fluid step t^n -> t^{n+1}: sampling and loads at t^{n+1}, then
+ *  outputs, which hold the state at t^{n+1}
  */
 void Actuator::post_advance_work()
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::post_advance_work");
-
-    const int iproc = amrex::ParallelDescriptor::MyProc();
-    for (auto& ac : m_actuators) {
-        if (ac->info().root_proc == iproc) {
-            ac->write_outputs();
-        }
-    }
 
     // Checkpoint state from before the load computation (redone on restart)
     for (auto& ac : m_actuators) {
@@ -304,6 +308,13 @@ void Actuator::post_advance_work()
     update_actuator_data_from_particles();
     compute_actuator_loads();
     m_loads_current = true;
+
+    const int iproc = amrex::ParallelDescriptor::MyProc();
+    for (auto& ac : m_actuators) {
+        if (ac->info().root_proc == iproc) {
+            ac->write_outputs();
+        }
+    }
 }
 
 void Actuator::communicate_turbine_io()

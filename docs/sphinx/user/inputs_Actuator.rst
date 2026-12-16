@@ -60,6 +60,11 @@ periodic; a point on a high boundary counts as outside.
    ``Actuator.[type].load_accuracy`` and ``Actuator.[label].load_accuracy``
    override it.
 
+   The outputs of wings, disks, ``ActuatorSector`` and ``Drone`` do not depend
+   on it: an output at time :math:`t` holds the fluid velocity sampled at
+   :math:`t` and the loads computed from it, with the prescribed motion of the
+   actuator at :math:`t`.
+
 It is recommended to group common parameters across actuators using the ``Actuator.[type].[param]``. For example::
 
    Actuator.Turb1.type            = UniformCtDisk"

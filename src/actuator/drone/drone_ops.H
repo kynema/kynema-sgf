@@ -47,7 +47,12 @@ struct PrescribeModelMotionOp<Drone, ActSrcDrone>
 template <>
 struct ComputeLoadsOp<Drone, ActSrcDrone>
 {
+    // Loads at the time of the sampled fluid velocity, with the kinematics at
+    // that time
     void operator()(Drone::DataType& data);
+
+    // Vehicle force and moment from the rotor loads
+    static void total_loads(Drone::DataType& data);
 };
 
 template <>
