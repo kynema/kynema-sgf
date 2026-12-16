@@ -56,10 +56,10 @@ void Actuator::pre_init_actions()
                        << '\n';
     }
 
-    // Off turns it off for every actuator; on leaves the model default (off
-    // for sectors and drones). Actuator.<type> and Actuator.<label> override.
-    bool load_prediction = true;
-    pp.query("load_prediction", load_prediction);
+    // Load accuracy of every actuator, else the model default;
+    // Actuator.<type> and Actuator.<label> override
+    std::string load_accuracy;
+    pp.query("load_accuracy", load_accuracy);
 
     int cnt_turbfast = 0;
     for (int i = 0; i < nturbines; ++i) {
@@ -81,9 +81,19 @@ void Actuator::pre_init_actions()
         utils::ActParser inp(default_prefix, prefix);
 
         obj->read_inputs(inp);
-        obj->info().load_prediction =
-            load_prediction && obj->default_load_prediction();
-        inp.query("load_prediction", obj->info().load_prediction);
+        std::string accuracy = load_accuracy;
+        inp.query("load_accuracy", accuracy);
+        auto& info = obj->info();
+        info.load_accuracy = accuracy.empty()
+                                 ? obj->default_load_accuracy()
+                                 : load_accuracy_from_string(accuracy);
+        if ((info.load_accuracy == LoadAccuracy::mixed) &&
+            !obj->has_mixed_load_accuracy()) {
+            amrex::Abort(
+                "Actuator " + tname + " (" + type +
+                "): load_accuracy = mixed needs prescribed actuator motion "
+                "(wings, sectors, drones); use first or second");
+        }
         m_actuators.emplace_back(std::move(obj));
     }
     // Necessary condition only; allocate_ext_turbines checks each rank

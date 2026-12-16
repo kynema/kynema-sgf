@@ -179,7 +179,7 @@ const VecList& fluid_force(
 {
     const auto& time = data.sim().time();
     history.record(force, time.current_time());
-    if (!data.info().load_prediction) {
+    if (data.info().load_accuracy != LoadAccuracy::second) {
         return force;
     }
     history.extrapolate(0.5_rt, time.delta_t(), fluid_force_out);

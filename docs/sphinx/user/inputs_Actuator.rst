@@ -37,21 +37,28 @@ periodic; a point on a high boundary counts as outside.
    dedicated reference page :doc:`inputs_Actuator_KynemaFMB`.
 
 
-.. input_param:: Actuator.load_prediction
+.. input_param:: Actuator.load_accuracy
 
-   **type:** Boolean, optional, default = true
+   **type:** String, optional, default = model dependent
 
-   Extrapolate the actuator loads in time from those of the last two time
-   steps. The fluid gets the force at the half time step, :math:`t^{n+1/2}`,
-   and a Kynema-FMB turbine advances its structure with the loads at
-   :math:`t^{n+1}`; see :ref:`the actuator forcing theory <actuator_forcing>`.
-   With ``false``, the fluid gets the force at :math:`t^n` and Kynema-FMB the
-   loads at :math:`t^n`. ``false`` turns it off for every actuator; ``true``
-   leaves each actuator type its default, which is ``false`` for
-   ``ActuatorSector`` and ``Drone``: they compute the loads of a step with the
-   kinematics of its midpoint already, and extrapolation amplifies the
-   step-to-step oscillation of their loads. ``Actuator.[type].load_prediction``
-   and ``Actuator.[label].load_prediction`` override it.
+   Time accuracy of the actuator loads; see :ref:`the actuator forcing theory
+   <actuator_forcing>`. The loads come from the fluid velocity sampled at
+   :math:`t^n`.
+
+   - ``first``: loads at :math:`t^n`, with the prescribed motion of the
+     actuator also at :math:`t^n`. The fluid gets them as they are, and a
+     Kynema-FMB turbine advances its structure with them.
+   - ``mixed``: loads with the prescribed motion of the actuator at
+     :math:`t^{n+1/2}`, given as they are. Only for actuators with
+     prescribed motion (wings, ``ActuatorSector``, ``Drone``).
+   - ``second``: loads as for ``first``, extrapolated with those of the step
+     before. The fluid gets the force at :math:`t^{n+1/2}`, and a Kynema-FMB
+     turbine advances its structure with the loads at :math:`t^{n+1}`.
+
+   The default is ``mixed`` for ``ActuatorSector`` and ``Drone``, ``second``
+   for every other type. Given here, it applies to every actuator;
+   ``Actuator.[type].load_accuracy`` and ``Actuator.[label].load_accuracy``
+   override it.
 
 It is recommended to group common parameters across actuators using the ``Actuator.[type].[param]``. For example::
 

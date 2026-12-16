@@ -64,6 +64,10 @@ void build_gaussian_table(ActuatorSectorData& meta);
 
 amrex::Real timestep_width(const CFDSim& sim);
 
+// Force at the swept projection points of blade-section loads
+void project_section_loads(
+    const ActuatorSectorData& meta, const VecList& loads, VecList& force);
+
 ActuatorRefinementGeometry refinement_geometry(
     const ActuatorSectorData& meta, const std::string& label, amrex::Real time);
 
@@ -110,9 +114,10 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real gaussian_norm_3d()
 namespace kynema_sgf::actuator::ops {
 
 template <>
-struct DefaultLoadPrediction<ActuatorSector>
+struct LoadAccuracyTraits<ActuatorSector>
 {
-    static constexpr bool value = false;
+    static constexpr LoadAccuracy default_accuracy = LoadAccuracy::mixed;
+    static constexpr bool has_mixed = true;
 };
 
 template <>
@@ -204,7 +209,9 @@ private:
     DeviceVecList m_epsilon;
     amrex::Gpu::DeviceVector<amrex::Real> m_gaussian_table;
 
+    // History of the blade-section loads (blade frame)
     LoadHistory m_loads;
+    VecList m_fluid_load;
     VecList m_fluid_force;
 
     void copy_to_device();

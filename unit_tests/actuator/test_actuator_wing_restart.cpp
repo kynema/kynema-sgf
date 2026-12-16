@@ -270,7 +270,7 @@ TEST_F(ActWingRestartTest, source_is_of_force_at_half_step)
     }
     {
         amrex::ParmParse pp("Actuator.FixedWingLine");
-        pp.add("load_prediction", false);
+        pp.add("load_accuracy", std::string("first"));
     }
     sim().time().set_restart_time(0, 0.0_rt);
     std::vector<WingState> current;

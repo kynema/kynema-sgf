@@ -269,7 +269,7 @@ struct PredictLoadsOp<TurbineKynemaFMB, SrcTrait>
         const auto& time = data.sim().time();
         ::sgf_fmb::predict_structural_loads(
             data.meta().ext_data, time.current_time(), time.delta_t(),
-            data.info().load_prediction);
+            data.info().load_accuracy == LoadAccuracy::second);
     }
 };
 

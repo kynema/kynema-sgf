@@ -66,23 +66,32 @@ and the motion of actuator points. At the beginning of the next step, models wit
 motion (wings, actuator sectors, drones) set the motion for the step and recompute their forces
 with it, and external turbine tools advance the turbine to the end of the step.
 
-The loads of the step, :math:`\mathbf{f}^n`, and those of the step before,
-:math:`\mathbf{f}^{n-1}`, predict the loads at the end of the step by first-order
-extrapolation, as in the Kynema-FMB fluid-structure interaction algorithm:
+The loads have three levels of time accuracy, set with
+:input_param:`Actuator.load_accuracy`. All of them use the fluid velocity sampled at
+:math:`t^n`:
+
+- ``first``: the loads :math:`\mathbf{f}^n` use the prescribed motion of the actuator at
+  :math:`t^n` as well, and the fluid and the structure get them as they are.
+- ``mixed``: models with prescribed motion (wings, actuator sectors, drones) compute the
+  loads with their motion at :math:`t^{n+1/2}`. The motion is then at the half step, but
+  the fluid velocity is not, so the loads are of first-order accuracy in time, with an
+  error from the fluid alone.
+- ``second``: the loads of the step, :math:`\mathbf{f}^n` as for ``first``, and those of
+  the step before, :math:`\mathbf{f}^{n-1}`, predict the loads at the end of the step by
+  extrapolation, as in the Kynema-FMB fluid-structure interaction algorithm:
 
 .. math::
 
    \mathbf{f}^{n+1} \approx \mathbf{f}^{n} + \frac{\Delta t^{n+1}}{\Delta t^{n}}
    \left( \mathbf{f}^{n} - \mathbf{f}^{n-1} \right).
 
-Kynema-FMB advances the turbine structure with the predicted loads at its nodes (in
-substeps, with loads interpolated linearly between :math:`\mathbf{f}^{n}` and
-:math:`\mathbf{f}^{n+1}`). The fluid gets the force at the half time step,
-:math:`\mathbf{f}^{n+1/2} = (\mathbf{f}^{n} + \mathbf{f}^{n+1})/2`, for every
-actuator type except actuator sectors and drones, whose loads of a step already use the
-kinematics of its midpoint (unless turned on for them). In the first time step, and in the first step after a restart from a
-checkpoint without the load history, the loads are not extrapolated. The prediction can
-be turned off with :input_param:`Actuator.load_prediction`.
+With ``second``, Kynema-FMB advances the turbine structure with the predicted loads at its
+nodes (in substeps, with loads interpolated linearly between :math:`\mathbf{f}^{n}` and
+:math:`\mathbf{f}^{n+1}`), and the fluid gets the force at the half time step,
+:math:`\mathbf{f}^{n+1/2} = (\mathbf{f}^{n} + \mathbf{f}^{n+1})/2`. Actuator sectors
+extrapolate the loads of the blade sections in the blade frame, then spread them over the
+sector swept in the step. In the first time step, and in the first step after a restart
+from a checkpoint without the load history, the loads are not extrapolated.
 When the Godunov method is used, the motion of actuator points must be incorporated
 into the application of actuator forces. This is because the Godunov method discretizes source terms
 at the half time step (*n+1/2*). Therefore, the actuator force vectors are calculated using 

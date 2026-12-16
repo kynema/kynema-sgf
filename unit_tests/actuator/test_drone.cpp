@@ -345,32 +345,43 @@ TEST_F(DroneActuatorTest, composite_lifecycle)
     remove(m_airfoil_file.c_str());
 }
 
-// Drones compute their loads with midpoint kinematics: no load prediction
-// unless the inputs turn it on
-TEST_F(DroneActuatorTest, load_prediction_is_off_unless_asked)
+// Mixed load accuracy unless asked; the global input, then the label, and
+// the rotors follow the drone
+TEST_F(DroneActuatorTest, load_accuracy_is_mixed_unless_asked)
 {
+    using kynema_sgf::actuator::LoadAccuracy;
     write_airfoil();
     initialize_domain();
     populate_inputs();
-    {
+    const auto accuracies = [this]() {
         DronePhysicsTest actuator(sim());
         actuator.pre_init_actions();
-        EXPECT_FALSE(actuator.get_act(0).info().load_prediction);
+        actuator.post_init_actions();
+        auto* drone = dynamic_cast<kynema_sgf::actuator::ActModel<
+            kynema_sgf::actuator::Drone, kynema_sgf::actuator::ActSrcDrone>*>(
+            &actuator.get_act(0));
+        std::vector<LoadAccuracy> levels{drone->info().load_accuracy};
+        for (const auto& rotor : drone->meta().rotors) {
+            levels.push_back(rotor->data.info().load_accuracy);
+        }
+        return levels;
+    };
+    for (const auto level : accuracies()) {
+        EXPECT_EQ(level, LoadAccuracy::mixed);
     }
     {
-        // The global switch on keeps the drone default
         amrex::ParmParse pp("Actuator");
-        pp.add("load_prediction", true);
-        DronePhysicsTest actuator(sim());
-        actuator.pre_init_actions();
-        EXPECT_FALSE(actuator.get_act(0).info().load_prediction);
+        pp.add("load_accuracy", std::string("second"));
+    }
+    for (const auto level : accuracies()) {
+        EXPECT_EQ(level, LoadAccuracy::second);
     }
     {
         amrex::ParmParse pp("Actuator.D1");
-        pp.add("load_prediction", true);
-        DronePhysicsTest actuator(sim());
-        actuator.pre_init_actions();
-        EXPECT_TRUE(actuator.get_act(0).info().load_prediction);
+        pp.add("load_accuracy", std::string("first"));
+    }
+    for (const auto level : accuracies()) {
+        EXPECT_EQ(level, LoadAccuracy::first);
     }
 }
 

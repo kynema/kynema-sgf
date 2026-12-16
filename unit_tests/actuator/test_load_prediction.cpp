@@ -7,6 +7,8 @@
 #include "src/actuator/drone/drone_ops.H"
 #include "src/actuator/sector/actuator_sector_ops.H"
 #include "src/actuator/wing/fixed_wing_ops.H"
+#include "src/actuator/wing/FlatPlate.H"
+#include "src/actuator/disk/uniform_ct_ops.H"
 #include "src/actuator/turbine/kynema_fmb/kynema_fmb_types.H"
 #include "AMReX_REAL.H"
 
@@ -158,12 +160,40 @@ TEST(LoadHistory, unpack_gives_packed_history)
     expect_loads(b2.force_n(), loads(2.0_rt), 0.0_rt);
 }
 
-// Off for models with midpoint kinematics (sector, drone)
-TEST(LoadHistory, model_defaults)
+// Second for wings, mixed for sectors and drones; mixed only with
+// prescribed motion
+TEST(LoadAccuracy, model_defaults)
 {
-    EXPECT_TRUE(act::ops::DefaultLoadPrediction<act::FixedWing>::value);
-    EXPECT_FALSE(act::ops::DefaultLoadPrediction<act::ActuatorSector>::value);
-    EXPECT_FALSE(act::ops::DefaultLoadPrediction<act::Drone>::value);
+    using act::LoadAccuracy;
+    using act::ops::LoadAccuracyTraits;
+    EXPECT_EQ(
+        LoadAccuracyTraits<act::FixedWing>::default_accuracy,
+        LoadAccuracy::second);
+    EXPECT_EQ(
+        LoadAccuracyTraits<act::FlatPlate>::default_accuracy,
+        LoadAccuracy::second);
+    EXPECT_EQ(
+        LoadAccuracyTraits<act::ActuatorSector>::default_accuracy,
+        LoadAccuracy::mixed);
+    EXPECT_EQ(
+        LoadAccuracyTraits<act::Drone>::default_accuracy, LoadAccuracy::mixed);
+    EXPECT_EQ(
+        LoadAccuracyTraits<act::UniformCt>::default_accuracy,
+        LoadAccuracy::second);
+    EXPECT_TRUE(LoadAccuracyTraits<act::FixedWing>::has_mixed);
+    EXPECT_TRUE(LoadAccuracyTraits<act::ActuatorSector>::has_mixed);
+    EXPECT_TRUE(LoadAccuracyTraits<act::Drone>::has_mixed);
+    EXPECT_FALSE(LoadAccuracyTraits<act::UniformCt>::has_mixed);
+}
+
+TEST(LoadAccuracy, names)
+{
+    using act::LoadAccuracy;
+    for (const auto level :
+         {LoadAccuracy::first, LoadAccuracy::mixed, LoadAccuracy::second}) {
+        EXPECT_EQ(act::load_accuracy_from_string(act::to_string(level)), level);
+    }
+    EXPECT_EQ(act::load_accuracy_from_string("Second"), LoadAccuracy::second);
 }
 
 // Kynema-FMB structural loads: f^{n+1} for the advance, interpolated in

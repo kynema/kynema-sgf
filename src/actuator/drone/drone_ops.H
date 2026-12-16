@@ -8,9 +8,10 @@
 namespace kynema_sgf::actuator::ops {
 
 template <>
-struct DefaultLoadPrediction<Drone>
+struct LoadAccuracyTraits<Drone>
 {
-    static constexpr bool value = false;
+    static constexpr LoadAccuracy default_accuracy = LoadAccuracy::mixed;
+    static constexpr bool has_mixed = true;
 };
 
 template <>

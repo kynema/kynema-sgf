@@ -50,6 +50,14 @@ void new_wing_position_velocity(
     amrex::Real period,
     vs::Vector svec);
 
+// Translational velocity of the wing at a time (vtr: that of "linear")
+vs::Vector wing_velocity_at(
+    const vs::Vector& vtr,
+    amrex::Real time,
+    const std::string& motion,
+    amrex::Real period,
+    const vs::Vector& svec);
+
 template <typename T>
 ComponentView make_component_view(typename T::DataType& data)
 {
@@ -162,6 +170,14 @@ namespace ops {
 template <typename T>
 const typename AirfoilTraits<T>::AirfoilLookup&
 airfoil_lookup(typename T::DataType& data);
+
+// Wings: mixed uses the velocity and pitch of the wing at t^{n+1/2}
+template <typename T>
+struct LoadAccuracyTraits<T, std::enable_if_t<std::is_base_of_v<WingType, T>>>
+{
+    static constexpr LoadAccuracy default_accuracy = LoadAccuracy::second;
+    static constexpr bool has_mixed = true;
+};
 
 template <typename ActTrait, typename SrcTrait>
 struct UseDefaultOp
@@ -431,7 +447,26 @@ struct PredictLoadsOp<
 {
     void operator()(typename ActTrait::DataType& data)
     {
+        // Mixed: velocity and pitch of the wing at t^{n+1/2}, as prescribed
+        if (data.info().load_accuracy == LoadAccuracy::mixed) {
+            ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
+            return;
+        }
+
+        // Else at t^n, the time of the sampled fluid velocity
+        auto& wdata = data.meta();
+        const amrex::Real time = data.sim().time().current_time();
+        const auto vel_tr = wdata.vel_tr;
+        const auto pitch = wdata.pitch;
+        wdata.vel_tr = actuator::wing::wing_velocity_at(
+            vel_tr, time, wdata.motion_type, wdata.s_period, wdata.s_vector);
+        if (!wdata.pitch_timetable_file.empty()) {
+            wdata.pitch = kynema_sgf::interp::linear_angle(
+                wdata.time_table, wdata.pitch_table, time, 360.0_rt);
+        }
         ComputeLoadsOp<ActTrait, ActSrcLine>()(data);
+        wdata.vel_tr = vel_tr;
+        wdata.pitch = pitch;
     }
 };
 

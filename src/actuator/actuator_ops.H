@@ -151,21 +151,20 @@ void write_checkpoint(typename T::DataType& data, const std::string& chkname);
 template <typename T>
 void stage_checkpoint(typename T::DataType& data);
 
+/* Load accuracy of a model unless the inputs say otherwise, and whether it
+ *  has the mixed level (prescribed actuator kinematics at t^{n+1/2})
+ */
+template <typename T, typename = void>
+struct LoadAccuracyTraits
+{
+    static constexpr LoadAccuracy default_accuracy = LoadAccuracy::second;
+    static constexpr bool has_mixed = false;
+};
+
 /* Load history of the model itself (Kynema-FMB: structural loads), in the
  *  load-history file of the actuator (root). Default: nothing; read returns
  *  True.
  */
-/* Whether a model predicts loads unless its inputs say otherwise
- *
- *  Off for models that compute the loads of a step with the kinematics of
- *  its midpoint (actuator sector, drone).
- */
-template <typename T>
-struct DefaultLoadPrediction
-{
-    static constexpr bool value = true;
-};
-
 template <typename T>
 void write_model_load_history(typename T::DataType& data, std::ostream& os);
 

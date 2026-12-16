@@ -282,6 +282,7 @@ void InitDataOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
     auto& meta = data.meta();
     int total_points = 0;
     for (auto& rotor : meta.rotors) {
+        rotor->data.info().load_accuracy = data.info().load_accuracy;
         InitDataOp<ActuatorSector, ActSrcSector>()(rotor->data);
         total_points += static_cast<int>(rotor->data.grid().vel_pos.size());
     }
@@ -378,7 +379,6 @@ void ActSrcOp<Drone, ActSrcDrone>::initialize()
 void ActSrcOp<Drone, ActSrcDrone>::setup_op()
 {
     for (auto& rotor : m_data.meta().rotors) {
-        rotor->data.info().load_prediction = m_data.info().load_prediction;
         rotor->source.setup_op();
     }
 }

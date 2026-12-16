@@ -98,8 +98,11 @@ public:
     // Load history of the root to all ranks (collective)
     virtual void broadcast_load_history() = 0;
 
-    // Load prediction unless the inputs say otherwise
-    [[nodiscard]] virtual bool default_load_prediction() const = 0;
+    // Load accuracy unless the inputs say otherwise
+    [[nodiscard]] virtual LoadAccuracy default_load_accuracy() const = 0;
+
+    // Whether the model has the mixed load accuracy
+    [[nodiscard]] virtual bool has_mixed_load_accuracy() const = 0;
 };
 
 // File of the load history of an actuator in a checkpoint
@@ -130,7 +133,10 @@ public:
 
     ActModel(CFDSim& sim, const std::string& label, const int id)
         : m_data(sim, label, id), m_src_op(m_data), m_out_op(m_data)
-    {}
+    {
+        m_data.info().load_accuracy =
+            ops::LoadAccuracyTraits<ActTrait>::default_accuracy;
+    }
 
     // Return the unique identifier (name) for this instance
     [[nodiscard]] const std::string& label() const override
@@ -252,9 +258,14 @@ public:
 
     void broadcast_load_history() override;
 
-    [[nodiscard]] bool default_load_prediction() const override
+    [[nodiscard]] LoadAccuracy default_load_accuracy() const override
     {
-        return ops::DefaultLoadPrediction<ActTrait>::value;
+        return ops::LoadAccuracyTraits<ActTrait>::default_accuracy;
+    }
+
+    [[nodiscard]] bool has_mixed_load_accuracy() const override
+    {
+        return ops::LoadAccuracyTraits<ActTrait>::has_mixed;
     }
 
 private:
