@@ -112,6 +112,9 @@ private:
 
     // Actuators that entered this rank in the last regrid (no loads yet)
     std::vector<bool> m_new_in_proc;
+
+    // Actuators that some rank joined in the last regrid (all ranks)
+    amrex::Vector<int> m_joined;
 };
 
 } // namespace actuator

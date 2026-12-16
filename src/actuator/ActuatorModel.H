@@ -8,6 +8,10 @@
 #include "src/actuator/turbine/ActSrcDiskOp_Turbine.H"
 #include "src/actuator/disk/ActSrcDiskOp.H"
 #include "src/actuator/ActParser.H"
+#include "src/actuator/actuator_restart.H"
+#include "src/actuator/load_prediction.H"
+
+#include <fstream>
 
 namespace kynema_sgf {
 
@@ -85,7 +89,24 @@ public:
     reference_frame(amrex::Real time) const = 0;
 
     virtual void write_checkpoint(const std::string&) = 0;
+
+    /* Load history from the restart checkpoint (root); False when the
+     *  checkpoint has none that fits
+     */
+    virtual bool read_load_history(const std::string& chkname) = 0;
+
+    // Load history of the root to all ranks (collective)
+    virtual void broadcast_load_history() = 0;
+
+    // Load prediction unless the inputs say otherwise
+    [[nodiscard]] virtual bool default_load_prediction() const = 0;
 };
+
+// File of the load history of an actuator in a checkpoint
+inline std::string load_history_label(const std::string& label)
+{
+    return label + ".loads";
+}
 
 /* Concrete implementation of the ActuatorModel for different actuator types. */
 template <typename ActTrait, typename SrcTrait = ActSrcLine>
@@ -224,14 +245,108 @@ public:
     void write_checkpoint(const std::string& chkname) override
     {
         ops::write_checkpoint<ActTrait>(m_data, chkname);
+        write_load_history(chkname);
     }
 
+    bool read_load_history(const std::string& chkname) override;
+
+    void broadcast_load_history() override;
+
+    [[nodiscard]] bool default_load_prediction() const override
+    {
+        return ops::DefaultLoadPrediction<ActTrait>::value;
+    }
+
+private:
+    // Load history with each CFD checkpoint (root)
+    void write_load_history(const std::string& chkname);
+
+public:
     void init_actuator_source() override
     {
         ops::InitDataOp<ActTrait, SrcTrait>()(m_data);
         m_src_op.initialize();
     }
 };
+
+template <typename ActTrait, typename SrcTrait>
+void ActModel<ActTrait, SrcTrait>::write_load_history(
+    const std::string& chkname)
+{
+    const auto& info = m_data.info();
+    if (!info.is_root_proc) {
+        return;
+    }
+    const auto label = load_history_label(info.label);
+    auto os =
+        restart::create_file(chkname, label, m_data.sim().time().new_time());
+    const auto histories = m_src_op.load_histories();
+    restart::write_value(
+        os, "num_load_histories", static_cast<int>(histories.size()));
+    for (const auto* hist : histories) {
+        restart::write_value(
+            os, "num_points", static_cast<int>(hist->force_n().size()));
+        hist->write(os);
+    }
+    ops::write_model_load_history<ActTrait>(m_data, os);
+    restart::close_file(os, chkname, label);
+}
+
+template <typename ActTrait, typename SrcTrait>
+bool ActModel<ActTrait, SrcTrait>::read_load_history(const std::string& chkname)
+{
+    std::ifstream is;
+    if (!restart::open_file(
+            is, chkname, load_history_label(m_data.info().label),
+            m_data.sim().time().current_time())) {
+        return false;
+    }
+    auto histories = m_src_op.load_histories();
+    int num = 0;
+    if (!restart::read_value(is, "num_load_histories", num) ||
+        (num != static_cast<int>(histories.size()))) {
+        return false;
+    }
+    // Read into copies; nothing changes unless all fit
+    amrex::Vector<LoadHistory> read_hist(num);
+    for (int i = 0; i < num; ++i) {
+        int npts = 0;
+        if (!restart::read_value(is, "num_points", npts) ||
+            !read_hist[i].read(is, npts)) {
+            return false;
+        }
+    }
+    if (!ops::read_model_load_history<ActTrait>(m_data, is)) {
+        return false;
+    }
+    for (int i = 0; i < num; ++i) {
+        *histories[i] = read_hist[i];
+    }
+    return true;
+}
+
+template <typename ActTrait, typename SrcTrait>
+void ActModel<ActTrait, SrcTrait>::broadcast_load_history()
+{
+    const int root = m_data.info().root_proc;
+    auto histories = m_src_op.load_histories();
+    amrex::Vector<amrex::Real> buf;
+    if (amrex::ParallelDescriptor::MyProc() == root) {
+        for (const auto* hist : histories) {
+            hist->pack(buf);
+        }
+    }
+    int nbuf = static_cast<int>(buf.size());
+    amrex::ParallelDescriptor::Bcast(&nbuf, 1, root);
+    buf.resize(nbuf);
+    amrex::ParallelDescriptor::Bcast(buf.data(), nbuf, root);
+    if (amrex::ParallelDescriptor::MyProc() != root) {
+        int pos = 0;
+        for (auto* hist : histories) {
+            pos = hist->unpack(buf, pos);
+        }
+    }
+}
 
 template <typename ActTrait, typename SrcTrait>
 void ActModel<ActTrait, SrcTrait>::determine_root_proc(

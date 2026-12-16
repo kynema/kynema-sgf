@@ -6,7 +6,9 @@
 #include "src/actuator/motion/RigidTransform.H"
 #include "AMReX_Vector.H"
 
+#include <istream>
 #include <optional>
+#include <ostream>
 #include <string>
 
 namespace kynema_sgf::actuator::ops {
@@ -148,6 +150,27 @@ void write_checkpoint(typename T::DataType& data, const std::string& chkname);
  */
 template <typename T>
 void stage_checkpoint(typename T::DataType& data);
+
+/* Load history of the model itself (Kynema-FMB: structural loads), in the
+ *  load-history file of the actuator (root). Default: nothing; read returns
+ *  True.
+ */
+/* Whether a model predicts loads unless its inputs say otherwise
+ *
+ *  Off for models that compute the loads of a step with the kinematics of
+ *  its midpoint (actuator sector, drone).
+ */
+template <typename T>
+struct DefaultLoadPrediction
+{
+    static constexpr bool value = true;
+};
+
+template <typename T>
+void write_model_load_history(typename T::DataType& data, std::ostream& os);
+
+template <typename T>
+bool read_model_load_history(typename T::DataType& data, std::istream& is);
 
 } // namespace kynema_sgf::actuator::ops
 

@@ -378,8 +378,20 @@ void ActSrcOp<Drone, ActSrcDrone>::initialize()
 void ActSrcOp<Drone, ActSrcDrone>::setup_op()
 {
     for (auto& rotor : m_data.meta().rotors) {
+        rotor->data.info().load_prediction = m_data.info().load_prediction;
         rotor->source.setup_op();
     }
+}
+
+amrex::Vector<LoadHistory*> ActSrcOp<Drone, ActSrcDrone>::load_histories()
+{
+    amrex::Vector<LoadHistory*> histories;
+    for (auto& rotor : m_data.meta().rotors) {
+        for (auto* hist : rotor->source.load_histories()) {
+            histories.push_back(hist);
+        }
+    }
+    return histories;
 }
 
 void ActSrcOp<Drone, ActSrcDrone>::operator()(

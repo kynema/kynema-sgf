@@ -1,7 +1,9 @@
 #ifndef KYNEMA_FMB_TYPES_H
 #define KYNEMA_FMB_TYPES_H
 
+#include <array>
 #include <iomanip>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -22,7 +24,75 @@ class TurbineInterface;
 
 namespace sgf_fmb {
 
-static std::string checkpoint_filename(int time_index, std::string turbine_name)
+/* Structural loads of the last two steps, f^n and f^{n-1}, and the loads the
+ *  structure advances with, f^{n+1} = f^n + r (f^n - f^{n-1}) with
+ *  r = dt^{n+1} / dt^n (Kynema-FMB FSI algorithm, step 1)
+ *
+ *  Loads: forces and moments, aerodynamic node loads of each body, then the
+ *  hub node. Recording at a new time shifts f^n to f^{n-1}; at the time of
+ *  f^n replaces f^n.
+ */
+struct StructuralLoadHistory
+{
+    using Loads = std::vector<std::array<double, 6>>;
+
+    Loads n;
+    Loads nm1;
+    Loads np1;
+    double time_n{std::numeric_limits<double>::lowest()};
+    double time_nm1{std::numeric_limits<double>::lowest()};
+    bool has_n{false};
+    bool has_nm1{false};
+    // np1 holds f^{n+1} for the coming step
+    bool predicted{false};
+
+    void record(const Loads& loads, const double time)
+    {
+        if (has_n && (time > time_n)) {
+            nm1 = n;
+            time_nm1 = time_n;
+            has_nm1 = true;
+        }
+        n = loads;
+        time_n = time;
+        has_n = true;
+        if (has_nm1 && (nm1.size() != n.size())) {
+            has_nm1 = false;
+        }
+        predicted = false;
+    }
+
+    // f^{n+1} into np1; False without f^{n-1}
+    bool predict(const double dt_new)
+    {
+        predicted = has_n && has_nm1 && (time_n > time_nm1);
+        if (!predicted) {
+            return false;
+        }
+        const double r = dt_new / (time_n - time_nm1);
+        np1 = n;
+        for (size_t i = 0; i < n.size(); ++i) {
+            for (size_t c = 0; c < 6; ++c) {
+                np1[i][c] += r * (n[i][c] - nm1[i][c]);
+            }
+        }
+        return true;
+    }
+
+    // Loads at t^n + frac * dt^{n+1}, between f^n and f^{n+1}
+    [[nodiscard]] Loads at(const double frac) const
+    {
+        Loads loads = n;
+        for (size_t i = 0; i < n.size(); ++i) {
+            for (size_t c = 0; c < 6; ++c) {
+                loads[i][c] += frac * (np1[i][c] - n[i][c]);
+            }
+        }
+        return loads;
+    }
+};
+
+inline std::string checkpoint_filename(int time_index, std::string turbine_name)
 {
     std::stringstream idx_str;
     idx_str << "kynema_fmb_" << std::setfill('0') << std::setw(5) << time_index
@@ -147,6 +217,9 @@ struct KynemaFMBTurbine : public ext_turb::ExternalTurbine
     int substep_counter{0};
     bool one_way_coupled{false};
 
+    // Load prediction for the structure (turbine root)
+    sgf_fmb::StructuralLoadHistory load_history;
+
     std::string controller_shared_lib_path{""};
     std::string controller_input_file{""};
 
@@ -188,6 +261,13 @@ void init_turbine_interface(
 void calculate_aerodynamic_loads(ext_turb::KynemaFMBTurbine& fi);
 
 void update_turbine_model(ext_turb::KynemaFMBTurbine& fi, bool advance);
+
+/* Record the structural loads of the step (from the last load computation)
+ *  at ``time``; with ``enabled``, predict those at time + dt_new for the
+ *  coming advance
+ */
+void predict_structural_loads(
+    ext_turb::KynemaFMBTurbine& fi, double time, double dt_new, bool enabled);
 
 void get_hub_state(ext_turb::KynemaFMBTurbine& fi);
 

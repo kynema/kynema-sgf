@@ -345,6 +345,35 @@ TEST_F(DroneActuatorTest, composite_lifecycle)
     remove(m_airfoil_file.c_str());
 }
 
+// Drones compute their loads with midpoint kinematics: no load prediction
+// unless the inputs turn it on
+TEST_F(DroneActuatorTest, load_prediction_is_off_unless_asked)
+{
+    write_airfoil();
+    initialize_domain();
+    populate_inputs();
+    {
+        DronePhysicsTest actuator(sim());
+        actuator.pre_init_actions();
+        EXPECT_FALSE(actuator.get_act(0).info().load_prediction);
+    }
+    {
+        // The global switch on keeps the drone default
+        amrex::ParmParse pp("Actuator");
+        pp.add("load_prediction", true);
+        DronePhysicsTest actuator(sim());
+        actuator.pre_init_actions();
+        EXPECT_FALSE(actuator.get_act(0).info().load_prediction);
+    }
+    {
+        amrex::ParmParse pp("Actuator.D1");
+        pp.add("load_prediction", true);
+        DronePhysicsTest actuator(sim());
+        actuator.pre_init_actions();
+        EXPECT_TRUE(actuator.get_act(0).info().load_prediction);
+    }
+}
+
 TEST_F(DroneActuatorTest, actuator_attached_plane)
 {
     write_airfoil();

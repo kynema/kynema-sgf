@@ -1,5 +1,8 @@
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 #include "ks_test_utils/MeshTest.H"
@@ -28,6 +31,8 @@ struct WingState
     // Root only
     act::VecList correction;
     act::VecList force;
+    // Actuator source of the step, summed over the domain
+    std::array<amrex::Real, AMREX_SPACEDIM> source{};
 };
 
 class ActuatorNoOutputs : public act::Actuator
@@ -153,14 +158,26 @@ protected:
             time.set_current_cfl(0.1_rt, 0.0_rt, 0.0_rt);
             time.advance_time();
             actuator.pre_advance_work();
+            const auto source = source_sum();
             actuator.post_advance_work();
             const int step = time.time_index();
             const std::string chkname = checkpoint_name(step);
             amrex::UtilCreateDirectory(chkname, 0755);
             actuator.write_checkpoint(chkname);
             states[step] = state_of(actuator);
+            states[step].source = source;
         }
         return states;
+    }
+
+    std::array<amrex::Real, AMREX_SPACEDIM> source_sum()
+    {
+        const auto& src = sim().repo().get_field("actuator_src_term");
+        std::array<amrex::Real, AMREX_SPACEDIM> sum{};
+        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+            sum[n] = src(0).sum(n);
+        }
+        return sum;
     }
 
     void restart_from(const int step)
@@ -188,8 +205,9 @@ protected:
 
 } // namespace
 
-// Restarts before, at and after the FLLC start give the forces and FLLC
-// state of the uninterrupted run, step by step
+// Restarts before, at and after the FLLC start give the forces, FLLC
+// state and actuator source (load prediction: from the loads of the step
+// before the checkpoint) of the uninterrupted run, step by step
 TEST_F(ActWingRestartTest, restart_continues_as_uninterrupted_run)
 {
     initialize_domain();
@@ -217,6 +235,10 @@ TEST_F(ActWingRestartTest, restart_continues_as_uninterrupted_run)
             const auto& g = gold[step];
             ASSERT_EQ(s.initialized, g.initialized)
                 << "restart " << chk << ", step " << step;
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                EXPECT_EQ(s.source[n], g.source[n])
+                    << "restart " << chk << ", step " << step;
+            }
             ASSERT_EQ(s.force.size(), g.force.size());
             for (int i = 0; i < static_cast<int>(g.force.size()); ++i) {
                 for (int n = 0; n < AMREX_SPACEDIM; ++n) {
@@ -232,6 +254,54 @@ TEST_F(ActWingRestartTest, restart_continues_as_uninterrupted_run)
             }
         }
     }
+    std::remove(m_afname.c_str());
+}
+
+// The source spreads (f^n + f^{n+1}) / 2 = 1.5 f^n - 0.5 f^{n-1} (fixed
+// wing, constant time step); without load prediction, f^n. The first step
+// has no f^{n-1}.
+TEST_F(ActWingRestartTest, source_is_of_force_at_half_step)
+{
+    initialize_domain();
+    std::vector<WingState> predicted;
+    {
+        ActuatorNoOutputs actuator(sim());
+        predicted = run(actuator);
+    }
+    {
+        amrex::ParmParse pp("Actuator.FixedWingLine");
+        pp.add("load_prediction", false);
+    }
+    sim().time().set_restart_time(0, 0.0_rt);
+    std::vector<WingState> current;
+    {
+        ActuatorNoOutputs actuator(sim());
+        current = run(actuator);
+    }
+
+    for (int step = 1; step <= m_num_steps; ++step) {
+        // Loads (no fluid solve) do not depend on the source
+        for (int i = 0; i < static_cast<int>(current[step].force.size()); ++i) {
+            for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                ASSERT_EQ(
+                    predicted[step].force[i][n], current[step].force[i][n]);
+            }
+        }
+        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+            const auto f_n = current[step].source[n];
+            const auto gold =
+                (step == 1)
+                    ? f_n
+                    : (1.5_rt * f_n) - (0.5_rt * current[step - 1].source[n]);
+            const auto tol = 1.0e3_rt *
+                             std::numeric_limits<amrex::Real>::epsilon() *
+                             (std::abs(f_n) + std::abs(gold) + 1.0_rt);
+            EXPECT_NEAR(predicted[step].source[n], gold, tol)
+                << "step " << step << ", component " << n;
+        }
+    }
+    // The loads change from step to step, so the prediction does something
+    EXPECT_NE(current[5].source[0], current[6].source[0]);
     std::remove(m_afname.c_str());
 }
 

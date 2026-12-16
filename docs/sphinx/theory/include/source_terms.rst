@@ -51,6 +51,8 @@ information, see `Allaerts et al. (BLM 2020)
 
 The application of these forcing approaches is detailed :ref:`here <inputs_meso_forcing>`.
 
+.. _actuator_forcing:
+
 Actuator Forcing
 ~~~~~~~~~~~~~~~~
 
@@ -63,6 +65,24 @@ or external turbine tools (OpenFAST, Kynema-FMB) that use these sampled velociti
 and the motion of actuator points. At the beginning of the next step, models with prescribed
 motion (wings, actuator sectors, drones) set the motion for the step and recompute their forces
 with it, and external turbine tools advance the turbine to the end of the step.
+
+The loads of the step, :math:`\mathbf{f}^n`, and those of the step before,
+:math:`\mathbf{f}^{n-1}`, predict the loads at the end of the step by first-order
+extrapolation, as in the Kynema-FMB fluid-structure interaction algorithm:
+
+.. math::
+
+   \mathbf{f}^{n+1} \approx \mathbf{f}^{n} + \frac{\Delta t^{n+1}}{\Delta t^{n}}
+   \left( \mathbf{f}^{n} - \mathbf{f}^{n-1} \right).
+
+Kynema-FMB advances the turbine structure with the predicted loads at its nodes (in
+substeps, with loads interpolated linearly between :math:`\mathbf{f}^{n}` and
+:math:`\mathbf{f}^{n+1}`). The fluid gets the force at the half time step,
+:math:`\mathbf{f}^{n+1/2} = (\mathbf{f}^{n} + \mathbf{f}^{n+1})/2`, for every
+actuator type except actuator sectors and drones, whose loads of a step already use the
+kinematics of its midpoint (unless turned on for them). In the first time step, and in the first step after a restart from a
+checkpoint without the load history, the loads are not extrapolated. The prediction can
+be turned off with :input_param:`Actuator.load_prediction`.
 When the Godunov method is used, the motion of actuator points must be incorporated
 into the application of actuator forces. This is because the Godunov method discretizes source terms
 at the half time step (*n+1/2*). Therefore, the actuator force vectors are calculated using 

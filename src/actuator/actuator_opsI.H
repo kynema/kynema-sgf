@@ -50,6 +50,20 @@ template <typename T>
 void stage_checkpoint([[maybe_unused]] typename T::DataType& data)
 {}
 
+template <typename T>
+void write_model_load_history(
+    [[maybe_unused]] typename T::DataType& data,
+    [[maybe_unused]] std::ostream& os)
+{}
+
+template <typename T>
+bool read_model_load_history(
+    [[maybe_unused]] typename T::DataType& data,
+    [[maybe_unused]] std::istream& is)
+{
+    return true;
+}
+
 } // namespace kynema_sgf::actuator::ops
 
 #endif /* ACTUATOR_OPSI_H */

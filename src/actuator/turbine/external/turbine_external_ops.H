@@ -429,7 +429,7 @@ void advance_external_turbine(datatype& data)
     ext_step<datatype>(data);
 }
 
-// Not yet: the solver uses the loads from post_advance_work
+// OpenFAST computes and applies its own loads (Kynema-FMB: specialized)
 template <typename SolverTurbine, typename SolverData, typename SrcTrait>
 struct PredictLoadsOp<TurbineFromExtSolver<SolverTurbine, SolverData>, SrcTrait>
 {

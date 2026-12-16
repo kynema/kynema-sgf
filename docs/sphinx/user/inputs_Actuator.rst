@@ -36,6 +36,23 @@ periodic; a point on a high boundary counts as outside.
    The Kynema-FMB coupled actuator turbine types are documented in the
    dedicated reference page :doc:`inputs_Actuator_KynemaFMB`.
 
+
+.. input_param:: Actuator.load_prediction
+
+   **type:** Boolean, optional, default = true
+
+   Extrapolate the actuator loads in time from those of the last two time
+   steps. The fluid gets the force at the half time step, :math:`t^{n+1/2}`,
+   and a Kynema-FMB turbine advances its structure with the loads at
+   :math:`t^{n+1}`; see :ref:`the actuator forcing theory <actuator_forcing>`.
+   With ``false``, the fluid gets the force at :math:`t^n` and Kynema-FMB the
+   loads at :math:`t^n`. ``false`` turns it off for every actuator; ``true``
+   leaves each actuator type its default, which is ``false`` for
+   ``ActuatorSector`` and ``Drone``: they compute the loads of a step with the
+   kinematics of its midpoint already, and extrapolation amplifies the
+   step-to-step oscillation of their loads. ``Actuator.[type].load_prediction``
+   and ``Actuator.[label].load_prediction`` override it.
+
 It is recommended to group common parameters across actuators using the ``Actuator.[type].[param]``. For example::
 
    Actuator.Turb1.type            = UniformCtDisk"

@@ -4,6 +4,7 @@
 #include "src/actuator/sector/ActuatorSector.H"
 #include "src/actuator/actuator_ops.H"
 #include "src/actuator/actuator_utils.H"
+#include "src/actuator/load_prediction.H"
 #include "src/core/FieldRepo.H"
 
 #include <cstddef>
@@ -109,6 +110,12 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real gaussian_norm_3d()
 namespace kynema_sgf::actuator::ops {
 
 template <>
+struct DefaultLoadPrediction<ActuatorSector>
+{
+    static constexpr bool value = false;
+};
+
+template <>
 struct ReadInputsOp<ActuatorSector, ActSrcSector>
 {
     void operator()(ActuatorSector::DataType& data, const utils::ActParser& pp);
@@ -197,6 +204,9 @@ private:
     DeviceVecList m_epsilon;
     amrex::Gpu::DeviceVector<amrex::Real> m_gaussian_table;
 
+    LoadHistory m_loads;
+    VecList m_fluid_force;
+
     void copy_to_device();
 
 public:
@@ -208,6 +218,8 @@ public:
     void initialize();
 
     void setup_op() { copy_to_device(); }
+
+    amrex::Vector<LoadHistory*> load_histories() { return {&m_loads}; }
 
     void
     operator()(int lev, const amrex::MFIter& mfi, const amrex::Geometry& geom);

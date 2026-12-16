@@ -1032,9 +1032,9 @@ void ActSrcOp<ActuatorSector, ActSrcSector>::copy_to_device()
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.pos.begin(), grid.pos.end(),
         m_pos.begin());
+    const auto& force = fluid_force(m_data, m_loads, grid.force, m_fluid_force);
     amrex::Gpu::copy(
-        amrex::Gpu::hostToDevice, grid.force.begin(), grid.force.end(),
-        m_force.begin());
+        amrex::Gpu::hostToDevice, force.begin(), force.end(), m_force.begin());
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.epsilon.begin(), grid.epsilon.end(),
         m_epsilon.begin());

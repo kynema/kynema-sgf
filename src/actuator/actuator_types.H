@@ -188,6 +188,10 @@ struct ActInfo
     // Time of the sampled fluid (set by Actuator before UpdatePosOp)
     amrex::Real sample_time{0.0_rt};
 
+    // Extrapolate loads in time: fluid force at t^{n+1/2}, structure
+    // (Kynema-FMB) loads at t^{n+1}
+    bool load_prediction{true};
+
     ActInfo(std::string label_in, const int id_in)
         : label(std::move(label_in)), id(id_in)
     {}

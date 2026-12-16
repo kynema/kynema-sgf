@@ -8,6 +8,12 @@
 namespace kynema_sgf::actuator::ops {
 
 template <>
+struct DefaultLoadPrediction<Drone>
+{
+    static constexpr bool value = false;
+};
+
+template <>
 struct ReadInputsOp<Drone, ActSrcDrone>
 {
     void operator()(Drone::DataType& data, const utils::ActParser& pp);
@@ -95,6 +101,8 @@ public:
     explicit ActSrcOp(Drone::DataType& data) : m_data(data) {}
     void initialize();
     void setup_op();
+    // Rotor histories, in rotor order
+    amrex::Vector<LoadHistory*> load_histories();
     void
     operator()(int lev, const amrex::MFIter& mfi, const amrex::Geometry& geom);
 

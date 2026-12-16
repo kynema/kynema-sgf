@@ -56,6 +56,11 @@ void Actuator::pre_init_actions()
                        << '\n';
     }
 
+    // Off turns it off for every actuator; on leaves the model default (off
+    // for sectors and drones). Actuator.<type> and Actuator.<label> override.
+    bool load_prediction = true;
+    pp.query("load_prediction", load_prediction);
+
     int cnt_turbfast = 0;
     for (int i = 0; i < nturbines; ++i) {
         const std::string& tname = labels[i];
@@ -76,6 +81,9 @@ void Actuator::pre_init_actions()
         utils::ActParser inp(default_prefix, prefix);
 
         obj->read_inputs(inp);
+        obj->info().load_prediction =
+            load_prediction && obj->default_load_prediction();
+        inp.query("load_prediction", obj->info().load_prediction);
         m_actuators.emplace_back(std::move(obj));
     }
     // Necessary condition only; allocate_ext_turbines checks each rank
@@ -109,6 +117,23 @@ void Actuator::post_init_actions()
 
     for (auto& act : m_actuators) {
         act->init_actuator_source();
+    }
+
+    // Loads of the step before the checkpoint, for the load prediction
+    auto& io = m_sim.io_manager();
+    if (io.is_restart()) {
+        for (auto& act : m_actuators) {
+            if (act->info().is_root_proc &&
+                !act->read_load_history(io.restart_file())) {
+                amrex::OutStream()
+                    << "\nWARNING: Actuator " << act->info().label
+                    << ": the checkpoint " << io.restart_file()
+                    << " has no load history for this actuator. The first "
+                       "step runs without load prediction."
+                    << std::endl;
+            }
+            act->broadcast_load_history();
+        }
     }
 
     // Fill same-level velocity ghost cells before the first sample (initial
@@ -164,18 +189,18 @@ void Actuator::post_regrid_actions()
 
     setup_particle_container();
 
-    m_new_in_proc.assign(m_actuators.size(), false);
-    int any_new = 0;
-    for (size_t i = 0; i < m_actuators.size(); ++i) {
+    const int nact = static_cast<int>(m_actuators.size());
+    m_new_in_proc.assign(nact, false);
+    m_joined.assign(nact, 0);
+    for (int i = 0; i < nact; ++i) {
         m_new_in_proc[i] =
             !was_in_proc[i] && m_actuators[i]->info().actuator_in_proc;
-        if (m_new_in_proc[i]) {
-            any_new = 1;
-        }
+        m_joined[i] = m_new_in_proc[i] ? 1 : 0;
     }
-    amrex::ParallelDescriptor::ReduceIntMax(any_new);
-    if (any_new == 0) {
+    amrex::ParallelDescriptor::ReduceIntMax(m_joined.data(), nact);
+    if (std::ranges::none_of(m_joined, [](const int j) { return j != 0; })) {
         m_new_in_proc.clear();
+        m_joined.clear();
     }
 }
 
@@ -216,6 +241,13 @@ void Actuator::pre_advance_work()
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::pre_advance_work");
 
+    // Load history of ranks that joined an actuator: that of the root
+    for (int i = 0; i < static_cast<int>(m_joined.size()); ++i) {
+        if (m_joined[i] != 0) {
+            m_actuators[i]->broadcast_load_history();
+        }
+    }
+
     if (!m_loads_current) {
         m_container->reset_container();
         update_actuator_and_container_positions(m_sim.time().current_time());
@@ -227,6 +259,7 @@ void Actuator::pre_advance_work()
     }
     m_loads_current = false;
     m_new_in_proc.clear();
+    m_joined.clear();
 
     prescribe_actuator_motion();
     predict_actuator_loads();

@@ -1,6 +1,7 @@
 #ifndef ACTSRCDISKOP_TURBINE_H
 #define ACTSRCDISKOP_TURBINE_H
 
+#include "src/actuator/load_prediction.H"
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -49,6 +50,9 @@ private:
     DeviceVecList m_epsilon;
     DeviceTensorList m_orientation;
 
+    LoadHistory m_loads;
+    VecList m_fluid_force;
+
     // Index of the first point of each component in the actuator grid
     int m_hub_start{0};
     int m_blade_start{0};
@@ -65,6 +69,8 @@ public:
     void initialize();
 
     void setup_op() { copy_to_device(); }
+
+    amrex::Vector<LoadHistory*> load_histories() { return {&m_loads}; }
 
     void
     operator()(int lev, const amrex::MFIter& mfi, const amrex::Geometry& geom);
@@ -108,9 +114,9 @@ void ActSrcOp<
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.pos.begin(), grid.pos.end(),
         m_pos.begin());
+    const auto& force = fluid_force(m_data, m_loads, grid.force, m_fluid_force);
     amrex::Gpu::copy(
-        amrex::Gpu::hostToDevice, grid.force.begin(), grid.force.end(),
-        m_force.begin());
+        amrex::Gpu::hostToDevice, force.begin(), force.end(), m_force.begin());
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.epsilon.begin(), grid.epsilon.end(),
         m_epsilon.begin());
