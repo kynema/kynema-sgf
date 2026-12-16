@@ -20,7 +20,8 @@ struct ReadInputsOp<TurbineFast, SrcTrait>
         auto& tf = data.meta().ext_data;
 
         std::string force_point_distribution_type{"uniform"};
-        pp.query("force_point_distribution_type", force_point_distribution_type);
+        pp.query(
+            "force_point_distribution_type", force_point_distribution_type);
         if (force_point_distribution_type == "chord_clustered") {
             tf.force_point_distribution_type = 1;
         } else {

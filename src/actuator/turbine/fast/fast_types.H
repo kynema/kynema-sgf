@@ -19,7 +19,7 @@ struct FastTurbine : public ext_turb::ExternalTurbine
 
     /* Variables exclusive to OpenFAST turbine type */
 
-    //! Select the way the force points are distributed along the blade.
+    // Select the way the force points are distributed along the blade.
     //  0 is uniform spacing
     //  1 is chord-scaled spacing
     int force_point_distribution_type{0};
