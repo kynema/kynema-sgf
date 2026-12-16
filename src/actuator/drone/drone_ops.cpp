@@ -286,6 +286,7 @@ void InitDataOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
         total_points += static_cast<int>(rotor->data.grid().vel_pos.size());
     }
     data.grid().resize(0, total_points);
+    data.info().sample_time = data.sim().time().current_time();
     UpdatePosOp<Drone, ActSrcDrone>()(data);
 }
 
@@ -294,6 +295,7 @@ void UpdatePosOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
     auto& grid = data.grid();
     int offset = 0;
     for (auto& rotor : data.meta().rotors) {
+        rotor->data.info().sample_time = data.info().sample_time;
         UpdatePosOp<ActuatorSector, ActSrcSector>()(rotor->data);
         const auto& positions = rotor->data.grid().vel_pos;
         std::ranges::copy(positions, grid.vel_pos.begin() + offset);
@@ -326,6 +328,11 @@ void PrescribeModelMotionOp<Drone, ActSrcDrone>::operator()(
     for (auto& rotor : meta.rotors) {
         PrescribeModelMotionOp<ActuatorSector, ActSrcSector>()(rotor->data);
     }
+}
+
+void PredictLoadsOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
+{
+    ComputeLoadsOp<Drone, ActSrcDrone>()(data);
 }
 
 void ComputeLoadsOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)

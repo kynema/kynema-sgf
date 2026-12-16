@@ -75,7 +75,7 @@ inputs <inputs_post_processing>`
 
    **type:** List of one or more strings
 
-   List of CFD simulation derived fields to sample and output (e.g. mag_vorticity, mask_terrain(velocity))
+   List of CFD simulation derived fields to sample and output (e.g. mag_vorticity, vorticity, mask_terrain(velocity))
 
    The ``mask_terrain(<field>)`` derived field copies ``<field>`` and overwrites
    every cell inside the terrain body (where ``terrain_blank == 1``) with ``NaN``,

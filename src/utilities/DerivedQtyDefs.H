@@ -21,6 +21,25 @@ private:
     const Field& m_vel;
 };
 
+//! Vorticity vector of the velocity field: (dw/dy - dv/dz, du/dz - dw/dx,
+//! dv/dx - du/dy), written as vorticityx, vorticityy, vorticityz
+struct Vorticity : public DerivedQty::Register<Vorticity>
+{
+    static constexpr int ncomp = AMREX_SPACEDIM;
+    static std::string identifier() { return "vorticity"; }
+
+    Vorticity(const FieldRepo& repo, const std::vector<std::string>& args);
+
+    [[nodiscard]] std::string name() const override { return identifier(); }
+
+    [[nodiscard]] int num_comp() const override { return ncomp; }
+
+    void operator()(ScratchField& fld, int scomp = 0) const override;
+
+private:
+    const Field& m_vel;
+};
+
 struct QCriterion : public DerivedQty::Register<QCriterion>
 {
     static constexpr int ncomp = 1;
