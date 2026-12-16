@@ -5,11 +5,122 @@
 #include "src/core/SimTime.H"
 #include "src/CFDSim.H"
 #include "src/utilities/constants.H"
+#include "AMReX_ParmParse.H"
+#include "AMReX_Print.H"
+#include "AMReX_String.H"
 #include "AMReX_REAL.H"
+
+#include <cstdint>
 
 using namespace amrex::literals;
 
 namespace kynema_sgf::pde::icns {
+
+//! Immersed boundary forcing methods available in DragForcing
+enum class IBMethod : std::uint8_t { StairStep };
+
+//! Return the immersed boundary method selected by DragForcing.ib_method
+inline IBMethod drag_forcing_ib_method()
+{
+    amrex::ParmParse pp("DragForcing");
+    std::string method{"stair_step"};
+    pp.query("ib_method", method);
+    method = amrex::toLower(method);
+    if (method == "stair_step") {
+        return IBMethod::StairStep;
+    }
+    amrex::Abort(
+        "DragForcing: invalid ib_method '" + method +
+        "'. Valid options are: stair_step");
+    return IBMethod::StairStep;
+}
+
+/** Query a parameter specific to the stair_step immersed boundary method
+ *
+ *  Reads DragForcing.stair_step.<name>. The legacy DragForcing.<name> is
+ *  still accepted with a deprecation warning; the new option takes
+ *  precedence if both are present.
+ */
+template <typename T>
+inline void query_stair_step_param(const std::string& name, T& value)
+{
+    amrex::ParmParse pp_new("DragForcing.stair_step");
+    amrex::ParmParse pp_old("DragForcing");
+    if (pp_new.contains(name)) {
+        pp_new.get(name, value);
+        if (pp_old.contains(name)) {
+            amrex::Print()
+                << "WARNING: DragForcing." << name
+                << " option has been deprecated in favor of "
+                   "DragForcing.stair_step."
+                << name
+                << ". Ignoring the deprecated option in favor of the "
+                   "DragForcing.stair_step option."
+                << '\n';
+        }
+    } else if (pp_old.contains(name)) {
+        amrex::Print() << "WARNING: DragForcing." << name
+                       << " option has been deprecated in favor of "
+                          "DragForcing.stair_step."
+                       << name << ". Please replace this option." << '\n';
+        pp_old.get(name, value);
+    }
+}
+
+//! Near-wall models available for the stair_step immersed boundary method
+enum class StairStepWallModel : std::uint8_t { None, LogLaw };
+
+/** Return the near-wall model selected for the stair_step method
+ *
+ *  Reads DragForcing.stair_step.wall_model (default none). The deprecated
+ *  is_laminar option is still accepted with a warning: is_laminar = false
+ *  selects log_law and is_laminar = true selects none. Specifying both
+ *  wall_model and is_laminar is an error.
+ */
+inline StairStepWallModel stair_step_wall_model()
+{
+    amrex::ParmParse pp_new("DragForcing.stair_step");
+    amrex::ParmParse pp_old("DragForcing");
+    const bool new_laminar = pp_new.contains("is_laminar");
+    const bool old_laminar = pp_old.contains("is_laminar");
+    if (pp_new.contains("wall_model")) {
+        if (new_laminar || old_laminar) {
+            amrex::Abort(
+                "DragForcing: is_laminar cannot be combined with "
+                "DragForcing.stair_step.wall_model. Remove is_laminar.");
+        }
+        std::string name;
+        pp_new.get("wall_model", name);
+        name = amrex::toLower(name);
+        if (name == "log_law") {
+            return StairStepWallModel::LogLaw;
+        }
+        if (name != "none") {
+            amrex::Abort(
+                "DragForcing: invalid stair_step.wall_model '" + name +
+                "'. Valid options are: log_law, none");
+        }
+        return StairStepWallModel::None;
+    }
+    if (new_laminar || old_laminar) {
+        bool is_laminar = false;
+        if (new_laminar) {
+            pp_new.get("is_laminar", is_laminar);
+        } else {
+            pp_old.get("is_laminar", is_laminar);
+        }
+        amrex::Print() << "WARNING: DragForcing."
+                       << (new_laminar ? "stair_step." : "")
+                       << "is_laminar option has been deprecated in favor "
+                          "of DragForcing.stair_step.wall_model. Please "
+                          "replace this option with "
+                          "DragForcing.stair_step.wall_model = "
+                       << (is_laminar ? "none" : "log_law") << '\n';
+        return is_laminar ? StairStepWallModel::None
+                          : StairStepWallModel::LogLaw;
+    }
+    return StairStepWallModel::None;
+}
 
 /* Adds the forcing term to include the presence of immersed boundary */
 class DragForcing : public MomentumSource::Register<DragForcing>
@@ -31,6 +142,8 @@ private:
     const Field& m_velocity;
     const Field* m_target_vel{nullptr};
     const Field* m_target_levelset{nullptr};
+    IBMethod m_ib_method{IBMethod::StairStep};
+    StairStepWallModel m_wall_model{StairStepWallModel::None};
     std::string m_1d_rans;
     amrex::Vector<amrex::Real> m_wind_heights;
     amrex::Vector<amrex::Real> m_u_values;
@@ -57,7 +170,6 @@ private:
     bool m_sponge_east{false};
     bool m_sponge_south{false};
     bool m_sponge_north{false};
-    bool m_is_laminar{false};
     bool m_terrain_is_waves{false};
     bool m_apply_MOSD{false};
     bool m_limit_terrain_original{false};

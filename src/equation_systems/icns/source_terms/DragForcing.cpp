@@ -95,16 +95,23 @@ DragForcing::DragForcing(const CFDSim& sim)
     , m_velocity(sim.repo().get_field("velocity"))
 {
     amrex::ParmParse pp("DragForcing");
-    pp.query("drag_coefficient", m_drag_coefficient);
-    pp.query("terrain_use_original_implementation", m_do_original_terrain);
-    m_limit_terrain_original = m_do_original_terrain;
-    pp.query("terrain_use_original_limiter", m_limit_terrain_original);
-    pp.query("terrain_use_temporal_limiter", m_limit_terrain_temporal);
-    pp.query("max_drag_coefficient", m_cd_max);
-    pp.query("minimum_z0", m_min_z0);
-    pp.query("sponge_strength", m_sponge_strength);
+    m_ib_method = drag_forcing_ib_method();
+    if (m_ib_method == IBMethod::StairStep) {
+        query_stair_step_param("drag_coefficient", m_drag_coefficient);
+        query_stair_step_param(
+            "terrain_use_original_implementation", m_do_original_terrain);
+        m_limit_terrain_original = m_do_original_terrain;
+        query_stair_step_param(
+            "terrain_use_original_limiter", m_limit_terrain_original);
+        query_stair_step_param(
+            "terrain_use_temporal_limiter", m_limit_terrain_temporal);
+        query_stair_step_param("max_drag_coefficient", m_cd_max);
+        query_stair_step_param("minimum_z0", m_min_z0);
+        query_stair_step_param("bc_forcing_time_factor", m_bc_time_factor);
+        m_wall_model = stair_step_wall_model();
+    }
     pp.query("terrain_forcing_time_factor", m_terrain_time_factor);
-    pp.query("bc_forcing_time_factor", m_bc_time_factor);
+    pp.query("sponge_strength", m_sponge_strength);
     pp.query("sponge_density", m_sponge_density);
     pp.query("sponge_west", m_sponge_west);
     pp.query("sponge_east", m_sponge_east);
@@ -123,7 +130,6 @@ DragForcing::DragForcing(const CFDSim& sim)
         pp.get("sponge_distance_north", m_sponge_distance_north);
     }
 
-    pp.query("is_laminar", m_is_laminar);
     const auto& phy_mgr = m_sim.physics_manager();
     amrex::ParmParse pp_abl("ABL");
     pp_abl.query("minimum_vertical_position", m_min_z);
@@ -262,7 +268,8 @@ void DragForcing::operator()(
     const amrex::Real scale_factor =
         (m_limit_terrain_original && dx[2] < 1.0_rt) ? 1.0_rt : 1.0_rt / dx[2];
     const amrex::Real Cd =
-        (m_limit_terrain_original && m_is_laminar && dx[2] < 1.0_rt)
+        (m_limit_terrain_original && m_wall_model == StairStepWallModel::None &&
+         dx[2] < 1.0_rt)
             ? drag_coefficient
             : drag_coefficient / dx[2];
     const amrex::Real kappa = m_kappa;
@@ -282,8 +289,12 @@ void DragForcing::operator()(
 
     const int nwvals = static_cast<int>(m_wind_heights.size());
 
+    // Near-wall forcing in terrain_drag cells is specific to stair_step
     const int has_terrain_drag =
-        this->m_sim.repo().int_field_exists("terrain_drag") ? 1 : 0;
+        (m_ib_method == IBMethod::StairStep &&
+         this->m_sim.repo().int_field_exists("terrain_drag"))
+            ? 1
+            : 0;
     const int has_terrainz0 =
         this->m_sim.repo().field_exists("terrainz0") ? 1 : 0;
     const int has_terrain_damping =
@@ -298,7 +309,8 @@ void DragForcing::operator()(
     const int sponge_south = m_sponge_south ? 1 : 0;
     const int sponge_north = m_sponge_north ? 1 : 0;
 
-    const int is_laminar = m_is_laminar ? 1 : 0;
+    const int use_wall_model =
+        (m_wall_model == StairStepWallModel::LogLaw) ? 1 : 0;
     const int limit_terrain_temporal = m_limit_terrain_temporal ? 1 : 0;
     const int do_original_terrain = m_do_original_terrain ? 1 : 0;
 
@@ -363,7 +375,7 @@ void DragForcing::operator()(
                 std::sqrt((ux1 * ux1) + (uy1 * uy1) + (uz1 * uz1));
             if (has_terrain_drag != 0 &&
                 amrex::Math::abs(drag_arrs[nbx](i, j, k)) == 1 &&
-                (is_laminar == 0)) {
+                (use_wall_model != 0)) {
                 int k_off = -1;
                 if (is_waves != 0) {
                     const amrex::Real cell_length_2D =

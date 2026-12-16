@@ -1,6 +1,7 @@
 #include "AMReX_Orientation.H"
 #include "AMReX_Gpu.H"
 #include "src/equation_systems/tke/source_terms/KransAxell.H"
+#include "src/equation_systems/icns/source_terms/DragForcing.H"
 #include "src/CFDSim.H"
 #include "src/turbulence/TurbulenceModel.H"
 #include "src/wind_energy/MOData.H"
@@ -64,7 +65,10 @@ KransAxell::KransAxell(const CFDSim& sim)
     pp_incflo.queryarr("gravity", m_gravity);
 
     amrex::ParmParse pp_drag("DragForcing");
-    pp_drag.query("bc_forcing_time_factor", m_forcing_time_factor);
+    if (icns::drag_forcing_ib_method() == icns::IBMethod::StairStep) {
+        icns::query_stair_step_param(
+            "bc_forcing_time_factor", m_forcing_time_factor);
+    }
     pp_drag.query("sponge_west", m_sponge_west);
     pp_drag.query("sponge_east", m_sponge_east);
     pp_drag.query("sponge_south", m_sponge_south);

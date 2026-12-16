@@ -1,5 +1,6 @@
 #include "src/physics/multiphase/ChannelBuilder.H"
 #include "src/physics/multiphase/MultiPhase.H"
+#include "src/equation_systems/icns/source_terms/DragForcing.H"
 #include "src/utilities/math_ops.H"
 #include "src/utilities/constants.H"
 #include "src/utilities/IOManager.H"
@@ -194,7 +195,26 @@ ChannelBuilder::ChannelBuilder(CFDSim& sim)
     }
 
     pp.query("initialize_drag_cells", m_initialize_drag);
+    const auto ib_method = pde::icns::drag_forcing_ib_method();
+    // The stair_step log-law wall model needs the terrain_drag cells. Only
+    // generate them when ChannelBuilder owns the terrain masks; otherwise
+    // reuse the externally initialized mask (e.g., from TerrainDrag).
+    if (m_initialize_terrain && ib_method == pde::icns::IBMethod::StairStep &&
+        pde::icns::stair_step_wall_model() ==
+            pde::icns::StairStepWallModel::LogLaw) {
+        if (pp.contains("initialize_drag_cells") && !m_initialize_drag) {
+            amrex::Abort(
+                "ChannelBuilder: initialize_drag_cells = false conflicts "
+                "with DragForcing.stair_step.wall_model = log_law");
+        }
+        m_initialize_drag = true;
+    }
     if (m_initialize_drag) {
+        if (ib_method != pde::icns::IBMethod::StairStep) {
+            amrex::Abort(
+                "ChannelBuilder: initialize_drag_cells is only supported "
+                "with DragForcing.ib_method = stair_step");
+        }
         m_sim.repo().declare_int_field("terrain_drag", 1, 1, 1);
         m_sim.io_manager().register_output_int_var("terrain_drag");
     }
