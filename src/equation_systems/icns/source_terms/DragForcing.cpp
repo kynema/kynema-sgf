@@ -268,8 +268,8 @@ void DragForcing::operator()(
     const amrex::Real scale_factor =
         (m_limit_terrain_original && dx[2] < 1.0_rt) ? 1.0_rt : 1.0_rt / dx[2];
     const amrex::Real Cd =
-        (m_limit_terrain_original &&
-         m_wall_model == StairStepWallModel::None && dx[2] < 1.0_rt)
+        (m_limit_terrain_original && m_wall_model == StairStepWallModel::None &&
+         dx[2] < 1.0_rt)
             ? drag_coefficient
             : drag_coefficient / dx[2];
     const amrex::Real kappa = m_kappa;
