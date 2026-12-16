@@ -46,7 +46,11 @@ void blade_basis(
     vs::Vector& e_theta,
     vs::Vector& e_normal);
 
-void update_midpoint_sample_points(ActuatorSector::DataType& data);
+// Velocity sample points on the blades at a time
+void update_sample_points(ActuatorSector::DataType& data, amrex::Real time);
+
+// Kinematics and force points for the coming step
+void prescribe_motion(ActuatorSector::DataType& data);
 
 // Set the initial placement and prescribed translation of a mounted rotor.
 void set_placement(
@@ -150,6 +154,12 @@ struct PrescribeModelMotionOp<ActuatorSector, ActSrcSector>
 
 template <>
 struct ComputeLoadsOp<ActuatorSector, ActSrcSector>
+{
+    void operator()(ActuatorSector::DataType& data);
+};
+
+template <>
+struct PredictLoadsOp<ActuatorSector, ActSrcSector>
 {
     void operator()(ActuatorSector::DataType& data);
 };
