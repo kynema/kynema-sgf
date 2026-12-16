@@ -2,6 +2,9 @@
 #include "ks_test_utils/MeshTest.H"
 #include "src/boundary_conditions/field_boundary_fill/Flather.H"
 #include "AMReX_REAL.H"
+#include "AMReX_Reduce.H"
+#include <array>
+#include <limits>
 
 using namespace amrex::literals;
 
@@ -391,6 +394,344 @@ TEST_F(FlatherThreeLevelTest, accumulate_boundary_index_translation)
             << "ylo liquid height, column " << n;
         EXPECT_NEAR(ylo_uh.host_data(finest)[n], -v0 * m_wlev, tol)
             << "ylo depth-integrated velocity, column " << n;
+    }
+}
+
+namespace {
+
+// Interior (valid-cell) tangential velocity; varies in every index so that
+// a copy from the wrong cell is detected
+AMREX_GPU_HOST_DEVICE amrex::Real
+tangential_interior(const amrex::IntVect& iv, int n)
+{
+    return 0.3_rt + (0.1_rt * n) + (0.01_rt * iv[0]) + (0.002_rt * iv[1]) +
+           (0.0005_rt * iv[2]);
+}
+
+// Exterior (ghost-cell) tangential velocity, as left by a prior fill of the
+// boundary data; varies along the normal too, so that each ghost layer starts
+// out different from the first one
+AMREX_GPU_HOST_DEVICE amrex::Real
+tangential_exterior(const amrex::IntVect& iv, int n)
+{
+    return -0.8_rt - (0.1_rt * n) - (0.003_rt * (iv[0] + iv[1])) -
+           (0.0007_rt * iv[2]);
+}
+
+/* Expected Flather result in the first ghost layer, at a boundary cell whose
+ * transverse indices lie in the domain. The water level is set so that cells
+ * below k_mix are fully liquid, k_mix is mixed and cells above are gas.
+ */
+struct FlatherExpectation
+{
+    int idir{0};
+    int interior_idx{0};
+    int k_mix{0};
+    amrex::Real un_exterior{0.0_rt};
+    amrex::Real un_liquid{0.0_rt};
+    amrex::Real un_mixed{0.0_rt};
+    bool interior_tangential{false};
+
+    AMREX_GPU_HOST_DEVICE amrex::Real
+    value(const amrex::IntVect& bnd, int n) const
+    {
+        const int k = bnd[2];
+        if (k > k_mix) {
+            // Gas: Flather leaves the boundary data alone
+            return (n == idir) ? un_exterior : tangential_exterior(bnd, n);
+        }
+        if (n == idir) {
+            return (k < k_mix) ? un_liquid : un_mixed;
+        }
+        if (interior_tangential) {
+            amrex::IntVect adj = bnd;
+            adj[idir] = interior_idx;
+            return tangential_interior(adj, n);
+        }
+        return tangential_exterior(bnd, n);
+    }
+};
+
+struct GhostErrors
+{
+    amrex::Long first_layer{0};
+    amrex::Long normal_layers{0};
+    amrex::Long transverse{0};
+};
+
+} // namespace
+
+class FlatherSetVelocityTest : public MeshTest
+{
+protected:
+    void populate_parameters() override
+    {
+        MeshTest::populate_parameters();
+        {
+            amrex::ParmParse pp("geometry");
+            amrex::Vector<amrex::Real> problo{{0.0_rt, 0.0_rt, 0.0_rt}};
+            amrex::Vector<amrex::Real> probhi{{8.0_rt, 8.0_rt, 8.0_rt}};
+            pp.addarr("prob_lo", problo);
+            pp.addarr("prob_hi", probhi);
+            amrex::Vector<int> periodic{{0, 0, 0}};
+            pp.addarr("is_periodic", periodic);
+        }
+        {
+            amrex::ParmParse pp("amr");
+            const amrex::Vector<int> ncell{{m_nx, m_nx, m_nx}};
+            pp.add("max_level", 0);
+            // Several grids per face, so that ghosts between grids are
+            // checked as well as ghosts past the transverse boundaries
+            pp.add("max_grid_size", m_nx / 2);
+            pp.add("blocking_factor", 2);
+            pp.addarr("n_cell", ncell);
+        }
+    }
+
+    void setup()
+    {
+        populate_parameters();
+        initialize_mesh();
+        auto& repo = mesh().field_repo();
+        m_velocity = &repo.declare_field("velocity", AMREX_SPACEDIM, m_ng);
+        repo.declare_face_normal_field({"u_mac", "v_mac", "w_mac"}, 1, 1, 1);
+        m_vof = &repo.declare_field("vof", 1, 1);
+        initialize_vof(*m_vof, mesh().Geom(), m_wlev);
+    }
+
+    /* Make ori the only Flather boundary, fill the interior and the boundary
+     * ghosts, run the Flather fill and count mismatches in all ghost cells
+     * past ori.
+     */
+    GhostErrors run_face(
+        const amrex::Orientation ori,
+        const amrex::Real un_interior,
+        const amrex::Real un_exterior,
+        FlatherExpectation expect)
+    {
+        auto& velocity = *m_velocity;
+        const int idir = ori.coordDir();
+        const auto& geom = mesh().Geom(0);
+        const auto& domain = geom.Domain();
+
+        for (amrex::OrientationIter oit; oit != nullptr; ++oit) {
+            velocity.bc_type()[oit()] = BC::zero_gradient;
+        }
+        velocity.bc_type()[ori] = BC::mass_inflow_outflow;
+        for (auto& bc : velocity.bcrec()) {
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                bc.setLo(d, amrex::BCType::foextrap);
+                bc.setHi(d, amrex::BCType::foextrap);
+            }
+            bc.set(ori, amrex::BCType::ext_dir);
+        }
+
+        // Exterior data everywhere, then interior data in the valid cells
+        // and the ghosts shared between grids
+        const auto& varrs = velocity(0).arrays();
+        amrex::ParallelFor(
+            velocity(0), amrex::IntVect(m_ng),
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                const amrex::IntVect iv{i, j, k};
+                for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                    varrs[nbx](i, j, k, n) =
+                        (n == idir) ? un_exterior : tangential_exterior(iv, n);
+                }
+            });
+        amrex::ParallelFor(
+            velocity(0), [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                const amrex::IntVect iv{i, j, k};
+                for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                    varrs[nbx](i, j, k, n) =
+                        (n == idir) ? un_interior : tangential_interior(iv, n);
+                }
+            });
+        amrex::Gpu::streamSynchronize();
+        velocity(0).FillBoundary(geom.periodicity());
+
+        kynema_sgf::Flather flather(sim());
+        flather.pre_advance_work();
+        flather.update_flather_variables(0, kynema_sgf::FieldState::New);
+        flather.set_velocity(0, 0.0_rt, velocity, velocity(0));
+
+        const int bnd_idx =
+            ori.isLow() ? domain.smallEnd(idir) - 1 : domain.bigEnd(idir) + 1;
+        expect.idir = idir;
+        expect.interior_idx =
+            ori.isLow() ? domain.smallEnd(idir) : domain.bigEnd(idir);
+        expect.un_exterior = un_exterior;
+
+        auto ghosts = amrex::grow(domain, m_ng);
+        ghosts.setRange(
+            idir, ori.isLow() ? domain.smallEnd(idir) - m_ng : bnd_idx, m_ng);
+        const auto dlo = domain.smallEnd();
+        const auto dhi = domain.bigEnd();
+        constexpr amrex::Real tol =
+            std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+
+        amrex::ReduceOps<
+            amrex::ReduceOpSum, amrex::ReduceOpSum, amrex::ReduceOpSum>
+            reduce_op;
+        amrex::ReduceData<amrex::Long, amrex::Long, amrex::Long> reduce_data(
+            reduce_op);
+        using ReduceTuple = typename decltype(reduce_data)::Type;
+        for (amrex::MFIter mfi(velocity(0)); mfi.isValid(); ++mfi) {
+            const auto vbx = mfi.validbox();
+            const auto bx = amrex::grow(vbx, m_ng) & ghosts;
+            if (!bx.ok()) {
+                continue;
+            }
+            const auto arr = velocity(0).const_array(mfi);
+            reduce_op.eval(
+                bx, reduce_data,
+                [=] AMREX_GPU_DEVICE(int i, int j, int k) -> ReduceTuple {
+                    const amrex::IntVect iv{i, j, k};
+                    // First-layer cell this ghost should match: same
+                    // transverse position, clamped into the domain
+                    amrex::IntVect bnd = iv;
+                    bnd[idir] = bnd_idx;
+                    bool transverse = false;
+                    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                        if (d == idir) {
+                            continue;
+                        }
+                        transverse = transverse || iv[d] < vbx.smallEnd(d) ||
+                                     iv[d] > vbx.bigEnd(d);
+                        bnd[d] = amrex::max(dlo[d], amrex::min(dhi[d], iv[d]));
+                    }
+                    amrex::Long bad = 0;
+                    for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                        bad += static_cast<amrex::Long>(
+                            !(amrex::Math::abs(
+                                  arr(iv, n) - expect.value(bnd, n)) <= tol));
+                    }
+                    const amrex::Long none = 0;
+                    if (transverse) {
+                        return {none, none, bad};
+                    }
+                    return (iv[idir] == bnd_idx) ? ReduceTuple{bad, none, none}
+                                                 : ReduceTuple{none, bad, none};
+                });
+        }
+        auto counts = reduce_data.value(reduce_op);
+        GhostErrors errors{
+            amrex::get<0>(counts), amrex::get<1>(counts),
+            amrex::get<2>(counts)};
+        amrex::ParallelDescriptor::ReduceLongSum(errors.first_layer);
+        amrex::ParallelDescriptor::ReduceLongSum(errors.normal_layers);
+        amrex::ParallelDescriptor::ReduceLongSum(errors.transverse);
+        return errors;
+    }
+
+    static void expect_no_errors(const GhostErrors& errors)
+    {
+        EXPECT_EQ(errors.first_layer, 0) << "first ghost layer";
+        EXPECT_EQ(errors.normal_layers, 0) << "outer normal ghost layers";
+        EXPECT_EQ(errors.transverse, 0) << "transverse ghosts";
+    }
+
+    static std::array<amrex::Orientation, 4> lateral_faces()
+    {
+        return {
+            amrex::Orientation(0, amrex::Orientation::low),
+            amrex::Orientation(0, amrex::Orientation::high),
+            amrex::Orientation(1, amrex::Orientation::low),
+            amrex::Orientation(1, amrex::Orientation::high)};
+    }
+
+    static amrex::Real outward(const amrex::Orientation ori)
+    {
+        return ori.isLow() ? -1.0_rt : 1.0_rt;
+    }
+
+    const int m_nx{16};
+    const int m_ng{3};
+    // dz = 0.5: cells 0-7 are liquid, cell 8 is half liquid, cells 9+ are gas
+    const amrex::Real m_wlev{4.25_rt};
+    const int m_k_mix{8};
+    const amrex::Real m_h_liq{4.0_rt};
+    const amrex::Real m_h_mix{0.25_rt};
+    kynema_sgf::Field* m_velocity{nullptr};
+    kynema_sgf::Field* m_vof{nullptr};
+};
+
+TEST_F(FlatherSetVelocityTest, interior_outflow_copies_unscaled_tangential)
+{
+    setup();
+    for (const auto ori : lateral_faces()) {
+        SCOPED_TRACE(::testing::Message() << "face " << int(ori));
+        const amrex::Real s = outward(ori);
+        const amrex::Real u_int = 1.0_rt;
+        const amrex::Real u_ext = 1.2_rt;
+        // Equal interior and boundary depths, so the Flather target is the
+        // boundary transport; the interior scale is within the bounds
+        const amrex::Real scale =
+            ((u_ext * m_wlev) - (u_int * m_h_mix)) / (u_int * m_h_liq);
+        ASSERT_GT(std::abs(scale - 1.0_rt), 0.1_rt);
+        FlatherExpectation expect;
+        expect.k_mix = m_k_mix;
+        expect.un_liquid = s * u_int * scale;
+        // Mixed cells take the unscaled interior normal velocity
+        expect.un_mixed = s * u_int;
+        // Tangential components come from the interior, without the scale
+        expect.interior_tangential = true;
+        expect_no_errors(run_face(ori, s * u_int, s * u_ext, expect));
+    }
+}
+
+TEST_F(FlatherSetVelocityTest, prescribed_inflow_keeps_exterior_tangential)
+{
+    setup();
+    for (const auto ori : lateral_faces()) {
+        SCOPED_TRACE(::testing::Message() << "face " << int(ori));
+        const amrex::Real s = outward(ori);
+        // Exterior data flows into the domain; the interior flows out
+        const amrex::Real u_ext = -s * 1.0_rt;
+        FlatherExpectation expect;
+        expect.k_mix = m_k_mix;
+        expect.un_liquid = u_ext;
+        expect.un_mixed = u_ext;
+        expect.interior_tangential = false;
+        expect_no_errors(run_face(ori, s * 1.0_rt, u_ext, expect));
+    }
+}
+
+TEST_F(FlatherSetVelocityTest, unbounded_scale_keeps_exterior_tangential)
+{
+    setup();
+    for (const auto ori : lateral_faces()) {
+        SCOPED_TRACE(::testing::Message() << "face " << int(ori));
+        const amrex::Real s = outward(ori);
+        const amrex::Real u_int = 1.0_rt;
+        const amrex::Real u_ext = 3.0_rt;
+        // The interior scale exceeds the maximum (2), so the exterior profile
+        // is used for the outflow
+        ASSERT_GT(
+            ((u_ext * m_wlev) - (u_int * m_h_mix)) / (u_int * m_h_liq), 2.0_rt);
+        FlatherExpectation expect;
+        expect.k_mix = m_k_mix;
+        expect.un_liquid = s * u_ext;
+        expect.un_mixed = s * u_ext;
+        expect.interior_tangential = false;
+        expect_no_errors(run_face(ori, s * u_int, s * u_ext, expect));
+    }
+}
+
+TEST_F(FlatherSetVelocityTest, no_interior_outflow_keeps_exterior_tangential)
+{
+    setup();
+    for (const auto ori : lateral_faces()) {
+        SCOPED_TRACE(::testing::Message() << "face " << int(ori));
+        const amrex::Real s = outward(ori);
+        // The interior flows inward, so it has no outflow profile to scale;
+        // the exterior profile is used for the outflow
+        const amrex::Real u_ext = s * 1.0_rt;
+        FlatherExpectation expect;
+        expect.k_mix = m_k_mix;
+        expect.un_liquid = u_ext;
+        expect.un_mixed = u_ext;
+        expect.interior_tangential = false;
+        expect_no_errors(run_face(ori, -s * 0.5_rt, u_ext, expect));
     }
 }
 
