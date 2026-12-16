@@ -196,8 +196,10 @@ ChannelBuilder::ChannelBuilder(CFDSim& sim)
 
     pp.query("initialize_drag_cells", m_initialize_drag);
     const auto ib_method = pde::icns::drag_forcing_ib_method();
-    // The stair_step log-law wall model needs the terrain_drag cells
-    if (ib_method == pde::icns::IBMethod::StairStep &&
+    // The stair_step log-law wall model needs the terrain_drag cells. Only
+    // generate them when ChannelBuilder owns the terrain masks; otherwise
+    // reuse the externally initialized mask (e.g., from TerrainDrag).
+    if (m_initialize_terrain && ib_method == pde::icns::IBMethod::StairStep &&
         pde::icns::stair_step_wall_model() ==
             pde::icns::StairStepWallModel::LogLaw) {
         if (pp.contains("initialize_drag_cells") && !m_initialize_drag) {

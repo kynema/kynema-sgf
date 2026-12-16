@@ -191,7 +191,7 @@ Section: Momentum Sources
       The ``stair_step`` parameters were previously specified directly under
       ``DragForcing`` (e.g., ``DragForcing.minimum_z0``). These names are
       deprecated; they are still accepted with a warning, but the
-      ``DragForcing.stair_step`` name takes precedence when both are given.
+      ``DragForcing.stair_step`` distinction takes precedence when both are given.
 
 .. input_param:: DragForcing.stair_step.drag_coefficient
 
@@ -328,8 +328,11 @@ Section: Momentum Sources
      ``terrainz0`` field) and :input_param:`DragForcing.stair_step.bc_forcing_time_factor`.
    - ``none``: no near-wall model is applied.
 
-   When set to ``log_law`` together with the ``ChannelBuilder`` physics,
+   When set to ``log_law`` together with the ``ChannelBuilder`` physics and
+   :input_param:`ChannelBuilder.initialize_terrain` = ``true``,
    :input_param:`ChannelBuilder.initialize_drag_cells` is enabled automatically.
+   If the terrain masks are initialized externally (e.g., by TerrainDrag), the
+   existing ``terrain_drag`` mask is reused.
 
    .. note::
 
