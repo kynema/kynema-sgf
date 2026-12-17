@@ -30,6 +30,7 @@ OceanWaves.Wave1.type = LinearWaves
 OceanWaves.Wave1.wave_height=1.0
 OceanWaves.Wave1.wave_length=50.0
 OceanWaves.Wave1.water_depth=25.0
+OceanWaves.Wave1.zero_mass_transport=false
 OceanWaves.Wave1.relax_zone_gen_length=5.0
 OceanWaves.Wave1.numerical_beach_length=5.0
 OceanWaves.Wave1.numerical_beach_length_factor=2.0
@@ -39,7 +40,8 @@ MultiPhase.density_fluid2=1.225
 
 ICNS.source_terms = GravityForcing DragForcing
 ICNS.use_perturb_pressure = 1
-DragForcing.is_laminar    = 1
+DragForcing.ib_method = stair_step
+DragForcing.stair_step.wall_model = none
 
 #¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨#
 #        ADAPTIVE MESH REFINEMENT       #

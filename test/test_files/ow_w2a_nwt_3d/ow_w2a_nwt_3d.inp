@@ -14,6 +14,7 @@ turbulence.model = Laminar
 incflo.physics = MultiPhase OceanWaves 
 OceanWaves.label = Wave1
 OceanWaves.Wave1.type = W2AWaves
+OceanWaves.Wave1.fft_reconstruction = pruned_deterministic
 OceanWaves.Wave1.HOS_modes_filename = nwt_3D_modes_HOS_SWENSE.dat
 OceanWaves.Wave1.HOS_simulation_is_ocean = false
 OceanWaves.Wave1.HOS_init_timestep = 16
