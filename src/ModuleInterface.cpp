@@ -7,6 +7,8 @@
 
 #include "src/ModuleInterface.H"
 #include "src/CFDSim.H"
+#include "src/actuator/Actuator.H"
+#include "src/actuator/coupled/coupling_data.H"
 #include "src/core/SimTime.H"
 #include "src/utilities/console_io.H"
 #include "AMReX.H"
@@ -85,19 +87,43 @@ void ModuleInterface::initialize_mesh(const bool use_overset)
     }
     m_incflo.init_mesh();
     m_incflo.init_kynema_sgf_modules();
+    auto& physics = m_incflo.sim().physics_manager();
+    if (physics.contains(actuator::Actuator::identifier())) {
+        m_actuators = &physics.get<actuator::Actuator>();
+    }
 }
 
-void ModuleInterface::prepare() { m_incflo.prepare_for_time_integration(); }
+void ModuleInterface::prepare()
+{
+    if (m_actuators != nullptr) {
+        // Initialization data arrived after the actuators were initialized
+        m_actuators->update_initial_source();
+    }
+    m_incflo.prepare_for_time_integration();
+    if (m_actuators != nullptr) {
+        m_actuators->sample_coupled_actuators(m_incflo.time().new_time());
+    }
+}
 
-nlohmann::json ModuleInterface::initialization_data() const { return nullptr; }
+nlohmann::json ModuleInterface::initialization_data() const
+{
+    return actuator::coupling::description(m_actuators, m_incflo.time());
+}
 
-void ModuleInterface::receive_initialization_data(
-    const nlohmann::json& /*data*/)
-{}
+void ModuleInterface::receive_initialization_data(const nlohmann::json& data)
+{
+    actuator::coupling::receive(m_actuators, data);
+}
 
-void ModuleInterface::receive_inputs(const nlohmann::json& /*inputs*/) {}
+void ModuleInterface::receive_inputs(const nlohmann::json& inputs)
+{
+    actuator::coupling::receive(m_actuators, inputs);
+}
 
-nlohmann::json ModuleInterface::outputs() const { return nullptr; }
+nlohmann::json ModuleInterface::outputs() const
+{
+    return actuator::coupling::sampled_fluid(m_actuators);
+}
 
 bool ModuleInterface::is_fixed_timestep_size() const
 {
@@ -151,6 +177,13 @@ void ModuleInterface::prepare_solution_exchange()
 void ModuleInterface::advance_states(const std::size_t iteration)
 {
     m_incflo.advance_states(static_cast<int>(iteration));
+}
+
+void ModuleInterface::calculate_outputs(const std::size_t /*iteration*/)
+{
+    if (m_actuators != nullptr) {
+        m_actuators->sample_coupled_actuators(m_incflo.time().new_time());
+    }
 }
 
 void ModuleInterface::finalize_time_step() { m_incflo.finalize_time_step(); }

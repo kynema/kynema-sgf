@@ -65,7 +65,12 @@ void ActSrcOp<ActTrait, ActSrcLine>::copy_to_device()
     const auto& grid = m_data.grid();
 
     // Populate old positions before new positions are updated
-    if (m_init_old) {
+    if (!grid.pos_old.empty()) {
+        amrex::Gpu::copy(
+            amrex::Gpu::hostToDevice, grid.pos_old.begin(), grid.pos_old.end(),
+            m_pos_old.begin());
+        m_init_old = true;
+    } else if (m_init_old) {
         amrex::Gpu::copy(
             amrex::Gpu::deviceToDevice, m_pos.begin(), m_pos.end(),
             m_pos_old.begin());

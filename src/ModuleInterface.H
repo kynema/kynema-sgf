@@ -27,6 +27,10 @@ using namespace amrex::mpidatatypes;
 class SGFTiogaIface;
 #endif
 
+namespace actuator {
+class Actuator;
+}
+
 /* Kynema-SGF as a module of a coupled simulation.
  *
  *  Wraps incflo with the timestep lifecycle shared by the Kynema modules, so
@@ -82,11 +86,13 @@ public:
     // first solution exchange, if any, must be complete.
     void prepare();
 
-    // Coupling data, independent of overset. SGF does not define a payload
-    // yet: it sends null and ignores what it receives. A payload must state its
-    // version, time, units and frame, and be identical on every rank of the
-    // module; once one is supported, reject invalid data instead of ignoring
-    // it.
+    // Coupling data, independent of overset and identical on every rank of the
+    // module: velocities at the points of coupled actuators out, positions and
+    // forces in. Messages are described in
+    // src/actuator/coupled/coupling_data.H. Null without coupled actuators.
+    // Invalid data throw. Data may arrive at any time between timesteps or
+    // iterations; predict_inputs/prepare_solution_exchange of the next
+    // timestep use the latest.
     [[nodiscard]] nlohmann::json initialization_data() const;
     void receive_initialization_data(const nlohmann::json& data);
     void receive_inputs(const nlohmann::json& inputs);
@@ -114,7 +120,8 @@ public:
 
     void advance_states(std::size_t iteration);
 
-    void calculate_outputs(std::size_t /*iteration*/) {}
+    // Sample the new solution at the points of coupled actuators
+    void calculate_outputs(std::size_t iteration);
 
     // No-op: corrections need reset_states() to restore the solution
     void additional_picard_iterations(int /*count*/) {}
@@ -137,6 +144,9 @@ public:
 
 private:
     incflo m_incflo;
+
+    // Part of m_incflo; null without actuators
+    actuator::Actuator* m_actuators{nullptr};
 
     // Pre-advance work waits for overset connectivity
     bool m_pre_advance_pending{false};

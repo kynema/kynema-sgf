@@ -168,7 +168,8 @@ private:
 /* The force a source op spreads into the fluid for the step from the
  *  current time: f^{n+1/2} with load prediction, else f^n
  *
- *  Records ``force`` (f^n) at the current time first. Returns ``force`` or
+ *  Records ``force`` (f^n) at the current time first, or at ActInfo::load_time
+ *  when the loads have a time of their own. Returns ``force`` or
  *  ``fluid_force_out``.
  */
 template <typename DataType>
@@ -179,9 +180,20 @@ const VecList* fluid_force(
     VecList& fluid_force_out)
 {
     const auto& time = data.sim().time();
-    history.record(force, time.current_time());
-    if (data.info().load_accuracy != LoadAccuracy::second) {
+    const auto& info = data.info();
+    if (!info.has_loads) {
         return &force;
+    }
+    history.record(force, info.load_time.value_or(time.current_time()));
+    if (info.load_accuracy != LoadAccuracy::second) {
+        return &force;
+    }
+    if (info.load_time) {
+        // One prediction from the time of the loads to t^{n+1/2}
+        const auto time_half = time.current_time() + (0.5_rt * time.delta_t());
+        history.extrapolate(
+            1.0_rt, time_half - *info.load_time, fluid_force_out);
+        return &fluid_force_out;
     }
     history.extrapolate(0.5_rt, time.delta_t(), fluid_force_out);
     return &fluid_force_out;

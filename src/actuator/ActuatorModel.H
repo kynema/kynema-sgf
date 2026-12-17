@@ -10,8 +10,10 @@
 #include "src/actuator/ActParser.H"
 #include "src/actuator/actuator_restart.H"
 #include "src/actuator/load_prediction.H"
+#include "src/actuator/coupled/CoupledPoints.H"
 
 #include <fstream>
+#include <type_traits>
 
 namespace kynema_sgf {
 
@@ -103,6 +105,10 @@ public:
 
     // Whether the model has the mixed load accuracy
     [[nodiscard]] virtual bool has_mixed_load_accuracy() const = 0;
+
+    // Data exchanged with another module of a coupled simulation; null for
+    // actuators with a model of their own
+    virtual CoupledPoints* coupled_points() { return nullptr; }
 };
 
 // File of the load history of an actuator in a checkpoint
@@ -266,6 +272,16 @@ public:
     [[nodiscard]] bool has_mixed_load_accuracy() const override
     {
         return ops::LoadAccuracyTraits<ActTrait>::has_mixed;
+    }
+
+    CoupledPoints* coupled_points() override
+    {
+        if constexpr (
+            std::is_base_of_v<CoupledPoints, typename ActTrait::MetaType>) {
+            return &m_data.meta();
+        } else {
+            return nullptr;
+        }
     }
 
 private:

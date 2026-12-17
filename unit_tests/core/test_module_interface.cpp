@@ -1,3 +1,5 @@
+#include <stdexcept>
+
 #include <nlohmann/json.hpp>
 
 #include "ks_test_utils/MeshTest.H"
@@ -131,9 +133,14 @@ TEST_F(ModuleInterfaceTest, timestep_size_from_driver)
 TEST_F(ModuleInterfaceTest, no_coupling_payload)
 {
     populate_parameters();
-    const kynema_sgf::ModuleInterface module;
+    kynema_sgf::ModuleInterface module;
     EXPECT_TRUE(module.initialization_data().is_null());
     EXPECT_TRUE(module.outputs().is_null());
+    // Data that nothing can use are an error, no data are not
+    EXPECT_NO_THROW(module.receive_inputs(nullptr));
+    EXPECT_THROW(
+        module.receive_inputs(nlohmann::json{{"version", 1}}),
+        std::invalid_argument);
 }
 
 } // namespace kynema_sgf_tests

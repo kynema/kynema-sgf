@@ -20,6 +20,7 @@ target_sources(${kynema_sgf_unit_test_exe_name} PRIVATE
   test_actuator_restart.cpp
   test_actuator_wing_restart.cpp
   test_load_prediction.cpp
+  test_coupled_line.cpp
   )
 
 if (KYNEMA_SGF_ENABLE_OPENFAST)

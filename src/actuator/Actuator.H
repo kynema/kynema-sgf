@@ -64,6 +64,18 @@ public:
     template <typename T>
     T* get_actuator(std::string& key) const;
 
+    // Actuators that exchange data with another module
+    [[nodiscard]] std::vector<ActuatorModel*> coupled_actuators() const;
+
+    /* Source term for the initial iterations, from the data that the coupled
+     *  actuators received after post_init_actions. Does nothing without them.
+     */
+    void update_initial_source();
+
+    // Sample the fluid at the points of the coupled actuators only, at the
+    // positions of ``sample_time``. Does nothing without them.
+    void sample_coupled_actuators(amrex::Real sample_time);
+
 protected:
     // Total number of actuator components (e.g., turbines) in the flow field
     [[nodiscard]] int num_actuators() const
@@ -76,11 +88,15 @@ protected:
 private:
     void setup_particle_container();
 
-    void update_actuator_and_container_positions(amrex::Real sample_time);
+    void update_actuator_and_container_positions(
+        amrex::Real sample_time, bool coupled_only = false);
 
     void sample_fields();
 
-    void update_actuator_data_from_particles();
+    void update_actuator_data_from_particles(bool coupled_only = false);
+
+    // Samples of the coupled actuators, from their root to all ranks
+    void broadcast_coupled_samples();
 
     void prescribe_actuator_motion();
 

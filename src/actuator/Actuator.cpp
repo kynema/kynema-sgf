@@ -391,20 +391,27 @@ void Actuator::setup_particle_container()
  *  See Actuator::update_actuator_and_container_positions
  */
 void Actuator::update_actuator_and_container_positions(
-    const amrex::Real sample_time)
+    const amrex::Real sample_time, const bool coupled_only)
 {
     BL_PROFILE(
         "kynema-sgf::actuator::Actuator::update_actuator_and_container_"
         "positions");
-    for (auto& ac : m_actuators) {
-        ac->info().sample_time = sample_time;
+    const auto skip = [&](const int i) {
+        return coupled_only && (m_actuators[i]->coupled_points() == nullptr);
+    };
+    for (int i = 0; i < num_actuators(); ++i) {
+        if (!skip(i)) {
+            m_actuators[i]->info().sample_time = sample_time;
+        }
     }
     auto& pinfo = m_container->m_data;
     for (int i = 0, ic = 0; i < pinfo.num_objects; ++i) {
         const auto ig = pinfo.global_id[i];
-        auto vpos =
-            ::kynema_sgf::utils::slice(pinfo.position, ic, pinfo.num_pts[i]);
-        m_actuators[ig]->update_positions(vpos);
+        if (!skip(ig)) {
+            auto vpos = ::kynema_sgf::utils::slice(
+                pinfo.position, ic, pinfo.num_pts[i]);
+            m_actuators[ig]->update_positions(vpos);
+        }
         ic += pinfo.num_pts[i];
     }
     m_container->update_positions();
@@ -427,7 +434,7 @@ void Actuator::sample_fields()
  *
  *  See Actuator::sample_fields
  */
-void Actuator::update_actuator_data_from_particles()
+void Actuator::update_actuator_data_from_particles(const bool coupled_only)
 {
     BL_PROFILE(
         "kynema-sgf::actuator::Actuator::update_actuator_data_from_"
@@ -442,9 +449,83 @@ void Actuator::update_actuator_data_from_particles()
         const auto density =
             ::kynema_sgf::utils::slice(pinfo.density, ic, pinfo.num_pts[i]);
 
-        m_actuators[ig]->update_fields(vel, density);
+        if (!coupled_only || (m_actuators[ig]->coupled_points() != nullptr)) {
+            m_actuators[ig]->update_fields(vel, density);
+        }
         ic += pinfo.num_pts[i];
     }
+    broadcast_coupled_samples();
+}
+
+void Actuator::broadcast_coupled_samples()
+{
+    for (auto& ac : m_actuators) {
+        auto* points = ac->coupled_points();
+        if (points == nullptr) {
+            continue;
+        }
+        constexpr int nreal = (2 * AMREX_SPACEDIM) + 1;
+        amrex::Vector<amrex::Real> buf(
+            static_cast<size_t>(points->num_pts) * nreal);
+        const int root = ac->info().root_proc;
+        if (ac->info().is_root_proc) {
+            auto it = buf.begin();
+            for (int i = 0; i < points->num_pts; ++i) {
+                it = std::copy_n(points->sample_pos[i].data(), 3, it);
+                it = std::copy_n(points->sample_vel[i].data(), 3, it);
+                *it++ = points->sample_density[i];
+            }
+        }
+        amrex::ParallelDescriptor::Bcast(
+            buf.data(), static_cast<int>(buf.size()), root);
+        const auto* ptr = buf.data();
+        for (int i = 0; i < points->num_pts; ++i, ptr += nreal) {
+            points->sample_pos[i] = vs::Vector{ptr[0], ptr[1], ptr[2]};
+            points->sample_vel[i] = vs::Vector{ptr[3], ptr[4], ptr[5]};
+            points->sample_density[i] = ptr[6];
+        }
+        points->sample_time = ac->info().sample_time;
+        points->has_sample = points->has_positions();
+    }
+}
+
+std::vector<ActuatorModel*> Actuator::coupled_actuators() const
+{
+    std::vector<ActuatorModel*> coupled;
+    for (const auto& ac : m_actuators) {
+        if (ac->coupled_points() != nullptr) {
+            coupled.push_back(ac.get());
+        }
+    }
+    return coupled;
+}
+
+void Actuator::update_initial_source()
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::update_initial_source");
+    const auto coupled = coupled_actuators();
+    if (coupled.empty()) {
+        return;
+    }
+    for (auto* ac : coupled) {
+        if (ac->info().actuator_in_proc) {
+            ac->prescribe_model_motion();
+            ac->compute_loads();
+        }
+    }
+    accumulate_actuator_source_terms_for_fluid();
+}
+
+void Actuator::sample_coupled_actuators(const amrex::Real sample_time)
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::sample_coupled_actuators");
+    if (coupled_actuators().empty()) {
+        return;
+    }
+    m_container->reset_container();
+    update_actuator_and_container_positions(sample_time, true);
+    sample_fields();
+    update_actuator_data_from_particles(true);
 }
 
 void Actuator::prescribe_actuator_motion()

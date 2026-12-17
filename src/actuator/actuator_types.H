@@ -8,6 +8,7 @@
 #include "AMReX_RealBox.H"
 
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -102,6 +103,10 @@ struct ActGrid
 {
     // Position vectors of the actuator forcing points on the grid
     VecList pos;
+
+    // Forcing points at the start of the step. Empty: those given to the
+    // source op in the step before.
+    VecList pos_old;
 
     // Force vector at the forcing points
     VecList force;
@@ -207,6 +212,13 @@ struct ActInfo
 
     // Time accuracy of the loads given to the fluid and the structure
     LoadAccuracy load_accuracy{LoadAccuracy::second};
+
+    // Time of the loads, when it is not the start of the step (loads received
+    // from another module)
+    std::optional<amrex::Real> load_time;
+
+    // False while a coupled actuator waits for its first loads
+    bool has_loads{true};
 
     ActInfo(std::string label_in, const int id_in)
         : label(std::move(label_in)), id(id_in)

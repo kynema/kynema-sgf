@@ -31,7 +31,7 @@ periodic; a point on a high boundary counts as outside.
    This string identifies the type of actuator to use. The ones currently
    supported are: ``UniformCtDisk``, ``JoukowskyDisk``, ``TurbineFastLine``,
    ``TurbineFastDisk``, ``TurbineKynemaFMBLine``, ``TurbineKynemaFMBDisk``, ``FixedWingLine``,
-   ``ActuatorSector``, and ``Drone``.
+   ``ActuatorSector``, ``Drone``, and ``CoupledLine``.
 
    The Kynema-FMB coupled actuator turbine types are documented in the
    dedicated reference page :doc:`inputs_Actuator_KynemaFMB`.
@@ -1292,6 +1292,102 @@ Example for ``TurbineKynemaLine``::
 
    This parameter sets the numerical damping (time-based) of the Kynema solver.
    Counterintuitively, full damping corresponds to 0 and no damping corresponds to 1.
+
+CoupledLine
+"""""""""""
+
+Actuator points whose positions and forces come from another module of a coupled
+simulation, such as a turbine solver run by the Kynema driver. The other module
+computes the aerodynamic loads: Kynema-SGF sends it the fluid velocity and density at
+the points, and applies the forces it sends back to the fluid. This type has no
+aerodynamic model of its own, so the standalone executable cannot use it.
+
+Example for ``CoupledLine``::
+
+   incflo.physics = FreeStream Actuator
+   Actuator.labels = T1
+   Actuator.type = CoupledLine
+   Actuator.CoupledLine.num_points = 60
+   Actuator.CoupledLine.epsilon = 5.0
+   Actuator.CoupledLine.density = 1.225
+   Actuator.T1.bounding_box_lo = -100.0 -100.0 0.0
+   Actuator.T1.bounding_box_hi = 100.0 100.0 200.0
+   ICNS.source_terms = ActuatorForcing
+
+.. input_param:: Actuator.CoupledLine.num_points
+
+   **type:** Int, mandatory
+
+   Number of actuator points. The other module must send this many positions and
+   forces.
+
+.. input_param:: Actuator.CoupledLine.epsilon
+
+   **type:** List of 1 or 3 real numbers, mandatory
+
+   Gaussian smearing factor. Three values act along the global x, y and z axes, also
+   when the points move.
+
+.. input_param:: Actuator.CoupledLine.density
+
+   **type:** Real, mandatory
+
+   Density that the forces are divided by, as the source term is a force per unit
+   density.
+
+.. input_param:: Actuator.CoupledLine.bounding_box_lo
+
+   **type:** List of 3 real numbers, mandatory
+
+   Low corner of the region where the actuator acts on the fluid. Patches outside of it
+   receive no force, so it must extend at least 4 ``epsilon`` beyond every position that
+   the points can reach. The run stops when a point is outside of it.
+
+.. input_param:: Actuator.CoupledLine.bounding_box_hi
+
+   **type:** List of 3 real numbers, mandatory
+
+   High corner of that region.
+
+.. input_param:: Actuator.CoupledLine.output_interval
+
+   **type:** Int, optional, default = 10
+
+   Number of time steps between outputs of the positions, velocities and forces in
+   NetCDF format.
+
+The modules exchange JSON messages with SI units in the global frame. Every message has
+``version`` (1) and a list ``actuators`` with one entry per actuator, named by its
+``label``; lists of points have the form ``[[x, y, z], ...]``.
+
+- Kynema-SGF first sends a description: ``provider``, ``units``, ``frame``, ``step``,
+  ``time``, ``time_step``, and for every actuator ``num_points``.
+- It then sends for every actuator ``time``, ``positions``, ``velocities`` and
+  ``densities``: the fluid at the points at that time, which is the end of the step
+  just taken.
+- It receives for every actuator ``position_time`` and ``positions``, and ``force_time``
+  and ``forces``. For example::
+
+     {"version": 1,
+      "actuators": [
+        {"label": "T1",
+         "position_time": 0.5, "positions": [[0.0, 0.0, 90.0], [0.0, 0.0, 95.0]],
+         "force_time": 0.5, "forces": [[120.0, 5.0, 0.0], [130.0, 6.0, 0.0]]}
+      ]}
+
+The forces are those of the fluid on the actuator, in newtons, at ``force_time``; the
+fluid gets the opposite force. They must not be extrapolated in time before they are
+sent: with ``load_accuracy = second`` (default) Kynema-SGF extrapolates them, from the
+time they belong to, to the middle of the fluid step. With ``first`` it uses the latest
+forces as they are. The positions are linear in time between and beyond the last two
+received, whatever the load accuracy is.
+
+The first positions must arrive before the first time step. The forces may follow
+later and are zero until then. Data sent again for the same time replace the earlier
+ones. The run stops for data that go back in time or do not fit, and when the latest data
+are more than one step older than the start of the step. Checkpoints hold the received
+data, so a restarted run continues with them.
+
 
 Active Wake Control with Joukowsky Disk
 """""""""""""""""""""""""""""""""""""""

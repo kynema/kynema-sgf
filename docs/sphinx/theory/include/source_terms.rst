@@ -92,6 +92,8 @@ nodes (in substeps, with loads interpolated linearly between :math:`\mathbf{f}^{
 extrapolate the loads of the blade sections in the blade frame, then spread them over the
 sector swept in the step. In the first time step, and in the first step after a restart
 from a checkpoint without the load history, the loads are not extrapolated.
+Actuators coupled to another module (``CoupledLine``) receive their loads with the time
+they belong to, and ``second`` extrapolates from that time to :math:`t^{n+1/2}`.
 When the Godunov method is used, the motion of actuator points must be incorporated
 into the application of actuator forces. This is because the Godunov method discretizes source terms
 at the half time step (*n+1/2*). Therefore, the actuator force vectors are calculated using 
