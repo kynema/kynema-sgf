@@ -93,13 +93,32 @@ public:
     void init_kynema_sgf_modules();
     void prepare_for_time_integration();
     bool regrid_and_update();
-    void pre_advance_stage1();
-    void pre_advance_stage2();
+
+    // Timestep lifecycle, named after the hooks shared by the Kynema modules.
+    // The caller starts the timestep with SimTime::new_timestep(), which also
+    // decides whether to continue.
+
+    // Regrid and compute the timestep size
+    void set_inputs();
+
+    // Advance the clock
+    void predict_inputs();
+
+    // Pre-advance work of physics, boundaries and OpenFAST. Follows overset
+    // connectivity, if any.
+    void prepare_solution_exchange();
+
+    // Advance the solution to the new time. Only fixed point iteration zero
+    // rotates the state history.
+    void advance_states(int fixed_point_iteration);
+
+    // Post-advance work and output
+    void finalize_time_step();
+
+    // Steps of advance_states()
     void prepare_time_step();
-    void do_advance(int fixed_point_iteration);
     void advance(int fixed_point_iteration);
     void prescribe_advance();
-    void post_advance_work();
 
     kynema_sgf::CFDSim& sim() { return m_sim; }
     const kynema_sgf::SimTime& time() const { return m_time; }

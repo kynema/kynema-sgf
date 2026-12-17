@@ -127,8 +127,7 @@ void ModuleInterface::set_inputs(const std::size_t iteration)
         return;
     }
     m_incflo.sim().time().new_timestep();
-    m_incflo.regrid_and_update();
-    m_incflo.compute_dt();
+    m_incflo.set_inputs();
 }
 
 void ModuleInterface::predict_inputs(const std::size_t iteration)
@@ -136,7 +135,7 @@ void ModuleInterface::predict_inputs(const std::size_t iteration)
     if (iteration > 0) {
         return;
     }
-    m_incflo.pre_advance_stage1();
+    m_incflo.predict_inputs();
     m_pre_advance_pending = true;
 }
 
@@ -145,16 +144,16 @@ void ModuleInterface::prepare_solution_exchange()
     if (!m_pre_advance_pending) {
         return;
     }
-    m_incflo.pre_advance_stage2();
+    m_incflo.prepare_solution_exchange();
     m_pre_advance_pending = false;
 }
 
 void ModuleInterface::advance_states(const std::size_t iteration)
 {
-    m_incflo.do_advance(static_cast<int>(iteration));
+    m_incflo.advance_states(static_cast<int>(iteration));
 }
 
-void ModuleInterface::finalize_time_step() { m_incflo.post_advance_work(); }
+void ModuleInterface::finalize_time_step() { m_incflo.finalize_time_step(); }
 
 int ModuleInterface::overset_update_interval() const
 {

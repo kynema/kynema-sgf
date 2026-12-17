@@ -12,15 +12,22 @@
 
 using namespace amrex::literals;
 
-void incflo::pre_advance_stage1()
+void incflo::set_inputs()
 {
-    BL_PROFILE("kynema-sgf::incflo::pre_advance_stage1");
+    BL_PROFILE("kynema-sgf::incflo::set_inputs");
+    regrid_and_update();
+    compute_dt();
+}
+
+void incflo::predict_inputs()
+{
+    BL_PROFILE("kynema-sgf::incflo::predict_inputs");
     advance_time();
 }
 
-void incflo::pre_advance_stage2()
+void incflo::prepare_solution_exchange()
 {
-    BL_PROFILE("kynema-sgf::incflo::pre_advance_stage2");
+    BL_PROFILE("kynema-sgf::incflo::prepare_solution_exchange");
     for (auto& pp : m_sim.physics()) {
         pp->pre_advance_work();
     }
@@ -33,11 +40,10 @@ void incflo::pre_advance_stage2()
 
 void incflo::prepare_time_step()
 {
-    // Modular coupling: advance_states() below rotates field history, not a
-    // solver step. Snapshot retry state at the correct side of this rotation;
-    // reset_states() must restore solve state without rotating history again
-    // or overwriting freshly received boundary/source inputs.
-    m_sim.pde_manager().advance_states();
+    // Modular coupling: snapshot retry state at the correct side of this
+    // rotation; reset_states() must restore solve state without rotating
+    // history again or overwriting freshly received boundary/source inputs.
+    m_sim.pde_manager().rotate_state_history();
     m_sim.pde_manager().prepare_boundaries();
     for (auto& pp : m_sim.physics()) {
         pp->pre_predictor_work();

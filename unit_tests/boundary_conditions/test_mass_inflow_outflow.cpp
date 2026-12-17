@@ -505,9 +505,9 @@ TEST_F(MassInflowOutflowTest, amr_timestep_refreshes_field_states)
         SCOPED_TRACE(step);
         velocity.state(kynema_sgf::FieldState::NPH).setVal(-99.0_rt);
         temperature.state(kynema_sgf::FieldState::NPH).setVal(-99.0_rt);
-        driver.compute_dt();
-        driver.pre_advance_stage1();
-        driver.pre_advance_stage2();
+        driver.set_inputs();
+        driver.predict_inputs();
+        driver.prepare_solution_exchange();
         driver.prepare_time_step();
         for (int lev = 0; lev < 2; ++lev) {
             for (auto* field : {&velocity, &temperature}) {
@@ -534,7 +534,7 @@ TEST_F(MassInflowOutflowTest, amr_timestep_refreshes_field_states)
                 0);
         }
         driver.ApplyPredictor();
-        driver.post_advance_work();
+        driver.finalize_time_step();
         for (int lev = 0; lev < 2; ++lev) {
             for (const auto state :
                  {kynema_sgf::FieldState::Old, kynema_sgf::FieldState::New}) {

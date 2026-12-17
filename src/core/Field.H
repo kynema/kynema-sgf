@@ -272,8 +272,9 @@ public:
     // Return vector of `const MultiFab*` for all levels
     [[nodiscard]] amrex::Vector<const amrex::MultiFab*> vec_const_ptrs() const;
 
-    // Advance timestep for fields with multiple states
-    void advance_states();
+    // Copy each time state to the next older one, for fields with multiple
+    // states
+    void rotate_state_history();
 
     // Copy a user-specified "from_state" to "to_state"
     void copy_state(FieldState to_state, FieldState from_state);

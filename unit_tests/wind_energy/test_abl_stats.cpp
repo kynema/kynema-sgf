@@ -211,7 +211,7 @@ TEST_F(ABLMeshTest, stats_energy_budget)
 
     // Set initial tke value and advance states
     init_field1(tke);
-    sim().pde_manager().advance_states();
+    sim().pde_manager().rotate_state_history();
 
     // Initialize fields for tke source term
     auto& shear = sim().repo().get_field("shear_prod");
