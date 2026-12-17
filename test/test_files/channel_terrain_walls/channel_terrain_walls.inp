@@ -31,6 +31,8 @@ turbulence.model = Smagorinsky
 Smagorinsky_coeffs.Cs = 0.1
 
 ICNS.source_terms = BodyForce DragForcing
+DragForcing.ib_method = stair_step
+DragForcing.stair_step.wall_model = log_law
 BodyForce.magnitude = 0.003969 0.0 0.0
 incflo.physics = ChannelFlow ChannelBuilder
 ChannelFlow.re_tau = 180.0

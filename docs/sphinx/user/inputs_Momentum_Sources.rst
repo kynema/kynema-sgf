@@ -175,7 +175,25 @@ Section: Momentum Sources
    expects there to be a single-line header at the beginning of the uniform timetable file; if no header exists, 
    the first line of data will be ignored.
 
-.. input_param:: DragForcing.drag_coefficient
+.. input_param:: DragForcing.ib_method
+
+   **type:** String, optional, default = stair_step
+
+   Selects the immersed boundary forcing method used by DragForcing. Currently
+   the only supported option is ``stair_step``, in which terrain is represented
+   by blanked cells and wall effects are modeled in the cells adjacent to the
+   terrain (the ``terrain_drag`` mask). Parameters specific to a method are
+   specified under ``DragForcing.<ib_method>.<parameter>``, e.g.,
+   ``DragForcing.stair_step.wall_model``.
+
+   .. note::
+
+      The ``stair_step`` parameters were previously specified directly under
+      ``DragForcing`` (e.g., ``DragForcing.minimum_z0``). These names are
+      deprecated; they are still accepted with a warning, but the
+      ``DragForcing.stair_step`` distinction takes precedence when both are given.
+
+.. input_param:: DragForcing.stair_step.drag_coefficient
 
    **type:** Real, optional, default = 10.0
 
@@ -183,36 +201,36 @@ Section: Momentum Sources
    recommended to use the default value to avoid initial numerical instability. Despite the name, the drag-related
    input parameters affect the forcing term in blanked cells (i.e., within terrain) and the vertical velocity component
    in drag cells (i.e., immediately above or below the terrain). The forcing of lateral velocity components in drag
-   cells are affected by :input_param:`DragForcing.bc_forcing_time_factor` and :input_param:`DragForcing.minimum_z0`.
+   cells are affected by :input_param:`DragForcing.stair_step.bc_forcing_time_factor` and :input_param:`DragForcing.stair_step.minimum_z0`.
 
-.. input_param:: DragForcing.terrain_use_original_implementation
+.. input_param:: DragForcing.stair_step.terrain_use_original_implementation
 
    **type:** Boolean, optional, default = false
 
    Enables the original terrain drag implementation. When enabled, the terrain
-   drag magnitude is limited using :input_param:`DragForcing.max_drag_coefficient`
+   drag magnitude is limited using :input_param:`DragForcing.stair_step.max_drag_coefficient`
    and the vertical mesh resolution.
 
-.. input_param:: DragForcing.terrain_use_original_limiter
+.. input_param:: DragForcing.stair_step.terrain_use_original_limiter
 
    **type:** Boolean, optional, default follows terrain_use_original_implementation
 
    Enables the original terrain drag limiter. The default value is the value of
-   :input_param:`DragForcing.terrain_use_original_implementation`.
+   :input_param:`DragForcing.stair_step.terrain_use_original_implementation`.
 
-.. input_param:: DragForcing.terrain_use_temporal_limiter
+.. input_param:: DragForcing.stair_step.terrain_use_temporal_limiter
 
    **type:** Boolean, optional, default = false
 
    Enables a temporal limiter on the original terrain drag update so the overall
    drag coefficient does not exceed :math:`1/\Delta t` within a timestep.
 
-.. input_param:: DragForcing.max_drag_coefficient
+.. input_param:: DragForcing.stair_step.max_drag_coefficient
 
    **type:** Real, optional, default = 1000.0
 
    Maximum allowed drag coefficient when
-   :input_param:`DragForcing.terrain_use_original_limiter` is enabled. This value
+   :input_param:`DragForcing.stair_step.terrain_use_original_limiter` is enabled. This value
    caps the effective drag response used in the original terrain implementation.
 
 .. input_param:: DragForcing.terrain_forcing_time_factor
@@ -221,9 +239,10 @@ Section: Momentum Sources
 
    Time-scale factor for the temporal terrain forcing applied in blanked cells.
    The forcing coefficient is :math:`1/(\text{terrain_forcing_time_factor}\,\Delta t)`
-   when :input_param:`DragForcing.terrain_use_original_implementation` is disabled.
+   when :input_param:`DragForcing.stair_step.terrain_use_original_implementation` is disabled.
+   This parameter applies to all immersed boundary methods.
 
-.. input_param:: DragForcing.minimum_z0
+.. input_param:: DragForcing.stair_step.minimum_z0
 
    **type:** Real, optional, default = 1.0e-4
 
@@ -242,7 +261,7 @@ Section: Momentum Sources
 
    The value of the sponge layer density. It is recommended to use the default value of 1.0.  
 
-.. input_param:: DragForcing.bc_forcing_time_factor
+.. input_param:: DragForcing.stair_step.bc_forcing_time_factor
 
    **type:** Real, optional, default = 5.0
 
@@ -297,12 +316,32 @@ Section: Momentum Sources
 
    This value is specified as a positive value when the inflow y-velocity is >=0.
 
-.. input_param:: DragForcing.is_laminar
+.. input_param:: DragForcing.stair_step.wall_model
 
-   **type:** Boolean, optional, default = false
+   **type:** String, optional, default = none
 
-   Disables the terrain-wall drag contribution associated with the
-   ``terrain_drag`` mask when set to true. Sponge forcing behavior is unchanged by this option.
+   Selects the near-wall model applied in the cells flagged by the
+   ``terrain_drag`` mask (immediately above or below the terrain). Options are:
+
+   - ``log_law``: forces the lateral velocity components toward a log-law
+     profile based on :input_param:`DragForcing.stair_step.minimum_z0` (or the
+     ``terrainz0`` field) and :input_param:`DragForcing.stair_step.bc_forcing_time_factor`.
+   - ``none``: no near-wall model is applied.
+
+   When set to ``log_law`` together with the ``ChannelBuilder`` physics and
+   :input_param:`ChannelBuilder.initialize_terrain` = ``true``,
+   :input_param:`ChannelBuilder.initialize_drag_cells` is enabled automatically.
+   If the terrain masks are initialized externally (e.g., by TerrainDrag), the
+   existing ``terrain_drag`` mask is reused.
+
+   .. note::
+
+      This option replaces the deprecated ``DragForcing.is_laminar``.
+      ``is_laminar = false`` corresponds to ``wall_model = log_law`` and
+      ``is_laminar = true`` corresponds to ``wall_model = none``. Previously,
+      the wall model was applied unless ``is_laminar = true``; it is now off
+      unless ``wall_model = log_law`` is specified. ``is_laminar`` is still
+      accepted with a warning, but it cannot be combined with ``wall_model``.
 
 .. input_param:: DragForcing.wave_model_inviscid_form_drag
 

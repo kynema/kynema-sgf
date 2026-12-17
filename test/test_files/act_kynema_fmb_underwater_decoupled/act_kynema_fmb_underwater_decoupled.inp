@@ -37,6 +37,8 @@ incflo.physics = MultiPhase ChannelBuilder Actuator
 MultiPhase.density_fluid1 = 1000.
 MultiPhase.density_fluid2 = 1.225
 ICNS.source_terms = GravityForcing DragForcing ActuatorForcing
+DragForcing.ib_method = stair_step
+DragForcing.stair_step.wall_model = none
 ICNS.use_perturb_pressure = true
 ChannelBuilder.segment_labels = s1
 
