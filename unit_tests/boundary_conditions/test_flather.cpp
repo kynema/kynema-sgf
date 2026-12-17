@@ -432,7 +432,7 @@ struct FlatherExpectation
     amrex::Real un_mixed{0.0_rt};
     bool interior_tangential{false};
 
-    AMREX_GPU_HOST_DEVICE amrex::Real
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE amrex::Real
     value(const amrex::IntVect& bnd, int n) const
     {
         const int k = bnd[2];
@@ -499,9 +499,11 @@ protected:
         initialize_vof(*m_vof, mesh().Geom(), m_wlev);
     }
 
+public:
     /* Make ori the only Flather boundary, fill the interior and the boundary
      * ghosts, run the Flather fill and count mismatches in all ghost cells
-     * past ori.
+     * past ori. Public because nvcc does not allow extended device lambdas
+     * in a private or protected member function.
      */
     GhostErrors run_face(
         const amrex::Orientation ori,
@@ -615,14 +617,16 @@ protected:
         }
         auto counts = reduce_data.value(reduce_op);
         GhostErrors errors{
-            amrex::get<0>(counts), amrex::get<1>(counts),
-            amrex::get<2>(counts)};
+            .first_layer = amrex::get<0>(counts),
+            .normal_layers = amrex::get<1>(counts),
+            .transverse = amrex::get<2>(counts)};
         amrex::ParallelDescriptor::ReduceLongSum(errors.first_layer);
         amrex::ParallelDescriptor::ReduceLongSum(errors.normal_layers);
         amrex::ParallelDescriptor::ReduceLongSum(errors.transverse);
         return errors;
     }
 
+protected:
     static void expect_no_errors(const GhostErrors& errors)
     {
         EXPECT_EQ(errors.first_layer, 0) << "first ghost layer";
