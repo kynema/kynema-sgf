@@ -157,6 +157,13 @@ Update read_update(
 
 } // namespace
 
+bool needs_positions(const Actuator* act)
+{
+    return std::ranges::any_of(coupled_actuators(act), [](auto* model) {
+        return !model->coupled_points()->has_positions();
+    });
+}
+
 nlohmann::json description(const Actuator* act, const SimTime& time)
 {
     const auto coupled = coupled_actuators(act);

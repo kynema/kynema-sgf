@@ -125,6 +125,11 @@ nlohmann::json ModuleInterface::outputs() const
     return actuator::coupling::sampled_fluid(m_actuators);
 }
 
+bool ModuleInterface::needs_coupling_data() const
+{
+    return actuator::coupling::needs_positions(m_actuators);
+}
+
 bool ModuleInterface::is_fixed_timestep_size() const
 {
     return !m_incflo.time().adaptive_timestep();

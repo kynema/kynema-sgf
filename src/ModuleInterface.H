@@ -96,6 +96,10 @@ public:
     [[nodiscard]] nlohmann::json initialization_data() const;
     void receive_initialization_data(const nlohmann::json& data);
     void receive_inputs(const nlohmann::json& inputs);
+
+    // True while a coupled actuator has no positions, from the initialization
+    // data or a checkpoint: prepare() needs them
+    [[nodiscard]] bool needs_coupling_data() const;
     [[nodiscard]] nlohmann::json outputs() const;
 
     [[nodiscard]] bool is_fixed_timestep_size() const;

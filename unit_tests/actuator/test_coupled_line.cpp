@@ -229,8 +229,10 @@ TEST_F(CoupledLineTest, startup_messages)
     EXPECT_EQ(description.at("actuators")[0].at("num_points"), 2);
     // Nothing to sample before the positions are known
     EXPECT_TRUE(module.outputs().is_null());
+    EXPECT_TRUE(module.needs_coupling_data());
 
     module.receive_initialization_data(turbine_message(0.0, false));
+    EXPECT_FALSE(module.needs_coupling_data());
     module.prepare();
     const auto outputs = module.outputs();
     EXPECT_EQ(outputs.at("version"), 1);

@@ -31,6 +31,9 @@ class Actuator;
  */
 namespace kynema_sgf::actuator::coupling {
 
+// Whether some coupled actuator has no positions yet
+bool needs_positions(const Actuator* act);
+
 // Null without coupled actuators (act may be null)
 nlohmann::json description(const Actuator* act, const SimTime& time);
 
