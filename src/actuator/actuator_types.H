@@ -7,7 +7,9 @@
 #include "AMReX_Gpu.H"
 #include "AMReX_RealBox.H"
 
+#include <cstdint>
 #include <set>
+#include <string>
 #include <utility>
 #include "AMReX_REAL.H"
 
@@ -156,6 +158,21 @@ struct ComponentView
 };
 
 /* Basic information that is common to all actuator types. */
+/* Time accuracy of the actuator loads
+ *
+ *  first:  loads at t^n (fluid and actuator kinematics at t^n), given as
+ *          they are to the fluid and the structure
+ *  mixed:  loads from the fluid at t^n and the prescribed actuator
+ *          kinematics at t^{n+1/2} (wings, sectors, drones)
+ *  second: loads at t^n, extrapolated with those at t^{n-1}: fluid force
+ *          at t^{n+1/2}, structure (Kynema-FMB) loads at t^{n+1}
+ */
+enum class LoadAccuracy : std::uint8_t { first, mixed, second };
+
+LoadAccuracy load_accuracy_from_string(const std::string& name);
+
+std::string to_string(LoadAccuracy accuracy);
+
 struct ActInfo
 {
     // Unique string identifier for the actuator body (wing, turbine)
@@ -187,6 +204,9 @@ struct ActInfo
 
     // Time of the sampled fluid (set by Actuator before UpdatePosOp)
     amrex::Real sample_time{0.0_rt};
+
+    // Time accuracy of the loads given to the fluid and the structure
+    LoadAccuracy load_accuracy{LoadAccuracy::second};
 
     ActInfo(std::string label_in, const int id_in)
         : label(std::move(label_in)), id(id_in)

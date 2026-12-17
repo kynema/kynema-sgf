@@ -36,6 +36,35 @@ periodic; a point on a high boundary counts as outside.
    The Kynema-FMB coupled actuator turbine types are documented in the
    dedicated reference page :doc:`inputs_Actuator_KynemaFMB`.
 
+
+.. input_param:: Actuator.load_accuracy
+
+   **type:** String, optional, default = model dependent
+
+   Time accuracy of the actuator loads; see :ref:`the actuator forcing theory
+   <actuator_forcing>`. The loads come from the fluid velocity sampled at
+   :math:`t^n`.
+
+   - ``first``: loads at :math:`t^n`, with the prescribed motion of the
+     actuator also at :math:`t^n`. The fluid gets them as they are, and a
+     Kynema-FMB turbine advances its structure with them.
+   - ``mixed``: loads with the prescribed motion of the actuator at
+     :math:`t^{n+1/2}`, given as they are. Only for actuators with
+     prescribed motion (wings, ``ActuatorSector``, ``Drone``).
+   - ``second``: loads as for ``first``, extrapolated with those of the step
+     before. The fluid gets the force at :math:`t^{n+1/2}`, and a Kynema-FMB
+     turbine advances its structure with the loads at :math:`t^{n+1}`.
+
+   The default is ``mixed`` for ``ActuatorSector`` and ``Drone``, ``second``
+   for every other type. Given here, it applies to every actuator;
+   ``Actuator.[type].load_accuracy`` and ``Actuator.[label].load_accuracy``
+   override it.
+
+   The outputs of wings, disks, ``ActuatorSector`` and ``Drone`` do not depend
+   on it: an output at time :math:`t` holds the fluid velocity sampled at
+   :math:`t` and the loads computed from it, with the prescribed motion of the
+   actuator at :math:`t`.
+
 It is recommended to group common parameters across actuators using the ``Actuator.[type].[param]``. For example::
 
    Actuator.Turb1.type            = UniformCtDisk"
