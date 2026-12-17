@@ -47,7 +47,9 @@ class Actuator;
  *  - finalize_runtime(), after all instances are destroyed
  *
  *  Methods taking an iteration do once-per-timestep work at iteration zero
- *  only; retries do not advance the clock or rotate the field history.
+ *  only. Every iteration advances from the old state, which stays available
+ *  until the next timestep starts, with the latest solution as the estimate of
+ *  the new state. So a timestep can be repeated without saving any state.
  */
 class ModuleInterface
 {
@@ -91,8 +93,7 @@ public:
     // forces in. Messages are described in
     // src/actuator/coupled/coupling_data.H. Null without coupled actuators.
     // Invalid data throw. Data may arrive at any time between timesteps or
-    // iterations; predict_inputs/prepare_solution_exchange of the next
-    // timestep use the latest.
+    // iterations; the next iteration or timestep uses the latest.
     [[nodiscard]] nlohmann::json initialization_data() const;
     void receive_initialization_data(const nlohmann::json& data);
     void receive_inputs(const nlohmann::json& inputs);
@@ -118,17 +119,18 @@ public:
     // connectivity and before advance_states(), also without overset.
     void prepare_solution_exchange();
 
-    // No-op: retries continue from the latest solution. Restoring the solution
-    // needs a snapshot that keeps new inputs and overset data.
+    // No-op: the old state is never changed during a timestep
     void reset_states() {}
 
+    // Retries use the coupling data received since the last iteration
     void advance_states(std::size_t iteration);
 
     // Sample the new solution at the points of coupled actuators
     void calculate_outputs(std::size_t iteration);
 
-    // No-op: corrections need reset_states() to restore the solution
-    void additional_picard_iterations(int /*count*/) {}
+    // Repeat the timestep this many times more, after advance_states(). Only
+    // for the Godunov scheme. Does nothing with a prescribed velocity.
+    void additional_picard_iterations(int count);
 
     void finalize_time_step();
 

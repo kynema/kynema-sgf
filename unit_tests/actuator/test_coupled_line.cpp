@@ -320,6 +320,78 @@ TEST_F(CoupledLineTest, repeated_exchange_replaces_data)
     expect_source(fluid_source(), 1.5 * dt);
 }
 
+/* Another iteration of a step uses the mean of the data at both ends of the
+ *  step in place of the prediction
+ */
+TEST_F(CoupledLineTest, iteration_uses_received_data)
+{
+    populate_parameters();
+    kynema_sgf::ModuleInterface module;
+    module.initialize_mesh(false);
+    module.receive_initialization_data(turbine_message(0.0));
+    module.prepare();
+    advance(module);
+    expect_source(fluid_source(), 0.0);
+
+    const auto expect_force = [](const double w_old, const double scale) {
+        const auto source = fluid_source();
+        for (int n = 0; n < 3; ++n) {
+            const double force = (w_old * total_force(0.0)[n]) +
+                                 ((1.0 - w_old) * scale * total_force(dt)[n]);
+            EXPECT_NEAR(source.sum[n], -force / density, tol) << n;
+        }
+    };
+    const auto& sim = *SimAccess::simulation;
+    for (const double scale : {7.0, 2.0}) {
+        module.receive_inputs(turbine_message(dt, true, scale));
+        module.set_inputs(1);
+        module.predict_inputs(1);
+        module.prepare_solution_exchange();
+        module.reset_states();
+        module.advance_states(1);
+        module.calculate_outputs(1);
+        expect_force(0.5, scale);
+        EXPECT_NEAR(fluid_source().center, line_center(0.5 * dt)[0], tol);
+        // The same step, from the same state
+        EXPECT_EQ(module.time_index(), 1);
+        const auto& vel_old =
+            sim.repo().get_field("velocity", kynema_sgf::FieldState::Old)(0);
+        EXPECT_NEAR(static_cast<double>(vel_old.min(0)), 1.0, tol);
+        EXPECT_NEAR(static_cast<double>(vel_old.max(0)), 1.0, tol);
+    }
+    module.finalize_time_step();
+    // Extrapolated from the forces at both ends of the step before
+    advance(module);
+    expect_force(-0.5, 2.0);
+}
+
+// Corrections are further iterations of the step
+TEST_F(CoupledLineTest, additional_iterations_repeat_step)
+{
+    std::array<std::string, 2> results;
+    for (int i = 0; i < 2; ++i) {
+        populate_parameters();
+        kynema_sgf::ModuleInterface module;
+        module.initialize_mesh(false);
+        module.receive_initialization_data(turbine_message(0.0));
+        module.prepare();
+        advance(module);
+        const auto first = module.outputs().dump();
+        module.receive_inputs(turbine_message(dt));
+        if (i == 0) {
+            for (int iteration = 1; iteration < 3; ++iteration) {
+                module.advance_states(iteration);
+                module.calculate_outputs(iteration);
+            }
+        } else {
+            module.additional_picard_iterations(2);
+        }
+        results[i] = module.outputs().dump();
+        EXPECT_NE(results[i], first);
+    }
+    EXPECT_EQ(results[0], results[1]);
+}
+
 TEST_F(CoupledLineTest, first_order_uses_forces_as_received)
 {
     populate_parameters();
@@ -399,17 +471,29 @@ TEST_F(CoupledLineTest, missing_data_stop_the_run)
     }
 }
 
-// A restarted run continues with the same source and samples
-TEST_F(CoupledLineTest, restart_continues)
+// A restarted run continues with the same source and samples, also when the
+// forces of the checkpoint time were in use already
+class CoupledLineRestartTest
+    : public CoupledLineTest
+    , public testing::WithParamInterface<bool>
+{};
+
+TEST_P(CoupledLineRestartTest, restart_continues)
 {
-    const auto run = [](kynema_sgf::ModuleInterface& module, const int first,
-                        const int last, std::vector<Source>& sources) {
+    const bool iterate = GetParam();
+    const auto run = [&](kynema_sgf::ModuleInterface& module, const int first,
+                         const int last, std::vector<Source>& sources) {
         for (int step = first; step <= last; ++step) {
             advance(module);
             sources.push_back(fluid_source());
-            // Forces that are not linear in time, one exchange late
-            module.receive_inputs(
-                turbine_message((step - 1) * dt, true, 1.0 + (step * step)));
+            // Forces that are not linear in time, one exchange late or used
+            // in another iteration
+            module.receive_inputs(turbine_message(
+                (iterate ? step : step - 1) * dt, true, 1.0 + (step * step)));
+            if (iterate) {
+                module.advance_states(1);
+                module.calculate_outputs(1);
+            }
             module.finalize_time_step();
         }
     };
@@ -446,5 +530,7 @@ TEST_F(CoupledLineTest, restart_continues)
         amrex::FileSystem::RemoveAll(m_restart_file);
     }
 }
+
+INSTANTIATE_TEST_SUITE_P(CoupledLine, CoupledLineRestartTest, testing::Bool());
 
 } // namespace kynema_sgf_tests

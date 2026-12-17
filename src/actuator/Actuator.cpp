@@ -516,6 +516,23 @@ void Actuator::update_initial_source()
     accumulate_actuator_source_terms_for_fluid();
 }
 
+void Actuator::update_coupled_source()
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::update_coupled_source");
+    const auto coupled = coupled_actuators();
+    if (coupled.empty()) {
+        return;
+    }
+    for (auto* ac : coupled) {
+        if (ac->info().actuator_in_proc) {
+            ac->prescribe_model_motion();
+            ac->predict_loads();
+        }
+    }
+    // Other source ops would take the last positions for the old ones
+    accumulate_actuator_source_terms_for_fluid(true);
+}
+
 void Actuator::sample_coupled_actuators(const amrex::Real sample_time)
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::sample_coupled_actuators");
@@ -578,14 +595,16 @@ void Actuator::communicate_actuator_data()
     }
 }
 
-void Actuator::accumulate_actuator_source_terms_for_fluid()
+void Actuator::accumulate_actuator_source_terms_for_fluid(
+    const bool coupled_only)
 {
     BL_PROFILE(
         "kynema-sgf::actuator::Actuator::accumulate_actuator_source_terms_for_"
         "fluid");
 
     for (auto& ac : m_actuators) {
-        if (ac->info().actuator_in_proc) {
+        if (ac->info().actuator_in_proc &&
+            (!coupled_only || (ac->coupled_points() != nullptr))) {
             ac->prepare_source_term_data();
         }
     }

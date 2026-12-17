@@ -40,9 +40,9 @@ void incflo::prepare_solution_exchange()
 
 void incflo::prepare_time_step()
 {
-    // Modular coupling: snapshot retry state at the correct side of this
-    // rotation; reset_states() must restore solve state without rotating
-    // history again or overwriting freshly received boundary/source inputs.
+    // Once per timestep, after regridding and the first overset exchange, as
+    // both change the state that becomes old. Repeated iterations start from
+    // the old state again.
     m_sim.pde_manager().rotate_state_history();
     m_sim.pde_manager().prepare_boundaries();
     for (auto& pp : m_sim.physics()) {

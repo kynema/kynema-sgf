@@ -1379,7 +1379,10 @@ The forces are those of the fluid on the actuator, in newtons, at ``force_time``
 fluid gets the opposite force. They must not be extrapolated in time before they are
 sent: with ``load_accuracy = second`` (default) Kynema-SGF extrapolates them, from the
 time they belong to, to the middle of the fluid step. With ``first`` it uses the latest
-forces as they are. The positions are linear in time between and beyond the last two
+forces as they are. A coupled simulation may repeat a time step with the data received
+since the last iteration. Forces at the end of the step then replace the extrapolation:
+with ``second`` the fluid gets the mean of those at both ends of the step, and with
+``first`` those at its end. The positions are linear in time between and beyond the last two
 received, whatever the load accuracy is.
 
 The first positions must arrive before the first time step. The forces may follow

@@ -109,8 +109,29 @@ TEST(LoadHistory, restart_extrapolates_as_uninterrupted)
     gold.record(loads(1.0_rt / 7.0_rt), 0.1_rt);
     std::stringstream ss;
     ss << std::setprecision(std::numeric_limits<amrex::Real>::max_digits10);
-    gold.write(ss);
+    gold.write(ss, 0.2_rt);
     gold.record(loads(3.0_rt), 0.2_rt);
+
+    act::LoadHistory hist;
+    ASSERT_TRUE(hist.read(ss, 2));
+    hist.record(loads(3.0_rt), 0.2_rt);
+    act::VecList out;
+    act::VecList out_gold;
+    hist.extrapolate(0.5_rt, 0.1_rt, out);
+    gold.extrapolate(0.5_rt, 0.1_rt, out_gold);
+    expect_loads(out, out_gold, 0.0_rt);
+}
+
+// Loads of the checkpoint time, received during the step: a restart records
+// them again
+TEST(LoadHistory, restart_after_loads_of_new_time)
+{
+    act::LoadHistory gold;
+    gold.record(loads(1.0_rt / 7.0_rt), 0.1_rt);
+    gold.record(loads(3.0_rt), 0.2_rt);
+    std::stringstream ss;
+    ss << std::setprecision(std::numeric_limits<amrex::Real>::max_digits10);
+    gold.write(ss, 0.2_rt);
 
     act::LoadHistory hist;
     ASSERT_TRUE(hist.read(ss, 2));
@@ -127,7 +148,7 @@ TEST(LoadHistory, history_of_other_points_is_refused)
     act::LoadHistory written;
     written.record(loads(1.0_rt), 0.1_rt);
     std::stringstream ss;
-    written.write(ss);
+    written.write(ss, 0.2_rt);
     act::LoadHistory hist;
     hist.record(loads(2.0_rt), 0.0_rt);
     EXPECT_FALSE(hist.read(ss, 3));

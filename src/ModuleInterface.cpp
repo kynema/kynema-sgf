@@ -181,7 +181,22 @@ void ModuleInterface::prepare_solution_exchange()
 
 void ModuleInterface::advance_states(const std::size_t iteration)
 {
+    if ((iteration > 0) && (m_actuators != nullptr)) {
+        m_actuators->update_coupled_source();
+    }
     m_incflo.advance_states(static_cast<int>(iteration));
+}
+
+void ModuleInterface::additional_picard_iterations(const int count)
+{
+    if (m_incflo.prescribed_velocity()) {
+        return;
+    }
+    // Any iteration but the first repeats the timestep
+    for (int i = 1; i <= count; ++i) {
+        advance_states(i);
+        calculate_outputs(i);
+    }
 }
 
 void ModuleInterface::calculate_outputs(const std::size_t /*iteration*/)

@@ -313,7 +313,7 @@ void ActModel<ActTrait, SrcTrait>::write_load_history(
     for (const auto* hist : histories) {
         restart::write_value(
             os, "num_points", static_cast<int>(hist->force_n().size()));
-        hist->write(os);
+        hist->write(os, m_data.sim().time().new_time());
     }
     ops::write_model_load_history<ActTrait>(m_data, os);
     restart::close_file(os, chkname, label);

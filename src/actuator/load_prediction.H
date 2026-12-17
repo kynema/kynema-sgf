@@ -83,10 +83,22 @@ public:
     [[nodiscard]] amrex::Real time_n() const { return m_time_n; }
     [[nodiscard]] amrex::Real time_nm1() const { return m_time_nm1; }
 
-    // Checkpoint: f^n and its time (a restart records f^{n+1} after it)
-    void write(std::ostream& os) const
+    /* Checkpoint at time ``chk_time``: the loads before it, as a restart
+     *  records those of ``chk_time`` next. Normally these are the last; when
+     *  the last are of ``chk_time`` already (received during the step), those
+     *  before them are needed too.
+     */
+    void write(std::ostream& os, const amrex::Real chk_time) const
     {
-        restart::write_value(os, "has_load", m_has_n ? 1 : 0);
+        const bool both =
+            can_extrapolate() &&
+            (m_time_n > chk_time - (1.0e-3_rt * (m_time_n - m_time_nm1)));
+        restart::write_value(os, "has_load", both ? 2 : (m_has_n ? 1 : 0));
+        if (both) {
+            restart::write_reals(
+                os, "old_load_time", amrex::Vector<amrex::Real>{m_time_nm1});
+            restart::write_list(os, "old_load", m_force_nm1);
+        }
         if (m_has_n) {
             restart::write_reals(
                 os, "load_time", amrex::Vector<amrex::Real>{m_time_n});
@@ -107,13 +119,18 @@ public:
         if (has_n != 0) {
             amrex::Vector<amrex::Real> time(1);
             VecList force(num_points);
+            if (has_n > 1) {
+                if (!restart::read_reals(is, "old_load_time", time) ||
+                    !restart::read_list(is, "old_load", force)) {
+                    return false;
+                }
+                hist.record(force, time[0]);
+            }
             if (!restart::read_reals(is, "load_time", time) ||
                 !restart::read_list(is, "load", force)) {
                 return false;
             }
-            hist.m_force_n = force;
-            hist.m_time_n = time[0];
-            hist.m_has_n = true;
+            hist.record(force, time[0]);
         }
         *this = hist;
         return true;

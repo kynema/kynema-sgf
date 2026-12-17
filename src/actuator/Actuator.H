@@ -72,6 +72,12 @@ public:
      */
     void update_initial_source();
 
+    /* Source term for another iteration of the current step, with the data
+     *  that the coupled actuators received since the last one. Forces and
+     *  positions of t^{n+1} replace the prediction. Does nothing without them.
+     */
+    void update_coupled_source();
+
     // Sample the fluid at the points of the coupled actuators only, at the
     // positions of ``sample_time``. Does nothing without them.
     void sample_coupled_actuators(amrex::Real sample_time);
@@ -108,7 +114,8 @@ private:
 
     void communicate_actuator_data();
 
-    void accumulate_actuator_source_terms_for_fluid();
+    // With ``coupled_only``, only the coupled actuators give new data
+    void accumulate_actuator_source_terms_for_fluid(bool coupled_only = false);
 
     void communicate_turbine_io();
 

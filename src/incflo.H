@@ -112,6 +112,9 @@ public:
     // rotates the state history.
     void advance_states(int fixed_point_iteration);
 
+    // Whether the velocity is prescribed instead of solved for
+    [[nodiscard]] bool prescribed_velocity() const { return m_prescribe_vel; }
+
     // Post-advance work and output
     void finalize_time_step();
 
