@@ -139,8 +139,7 @@ void Actuator::post_init_actions()
                     << "\nWARNING: Actuator " << act->info().label
                     << ": the checkpoint " << io.restart_file()
                     << " has no load history for this actuator. The first "
-                       "step runs without load prediction."
-                    << std::endl;
+                       "step runs without load prediction.\n";
             }
             act->broadcast_load_history();
         }

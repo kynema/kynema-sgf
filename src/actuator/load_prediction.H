@@ -168,10 +168,11 @@ private:
 /* The force a source op spreads into the fluid for the step from the
  *  current time: f^{n+1/2} with load prediction, else f^n
  *
- *  Records ``force`` (f^n) at the current time first.
+ *  Records ``force`` (f^n) at the current time first. Returns ``force`` or
+ *  ``fluid_force_out``.
  */
 template <typename DataType>
-const VecList& fluid_force(
+const VecList* fluid_force(
     DataType& data,
     LoadHistory& history,
     const VecList& force,
@@ -180,10 +181,10 @@ const VecList& fluid_force(
     const auto& time = data.sim().time();
     history.record(force, time.current_time());
     if (data.info().load_accuracy != LoadAccuracy::second) {
-        return force;
+        return &force;
     }
     history.extrapolate(0.5_rt, time.delta_t(), fluid_force_out);
-    return fluid_force_out;
+    return &fluid_force_out;
 }
 
 } // namespace kynema_sgf::actuator

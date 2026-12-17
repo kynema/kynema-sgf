@@ -7,6 +7,7 @@
 #include "AMReX_Gpu.H"
 #include "AMReX_RealBox.H"
 
+#include <cstdint>
 #include <set>
 #include <string>
 #include <utility>
@@ -166,7 +167,7 @@ struct ComponentView
  *  second: loads at t^n, extrapolated with those at t^{n-1}: fluid force
  *          at t^{n+1/2}, structure (Kynema-FMB) loads at t^{n+1}
  */
-enum class LoadAccuracy { first, mixed, second };
+enum class LoadAccuracy : std::uint8_t { first, mixed, second };
 
 LoadAccuracy load_accuracy_from_string(const std::string& name);
 

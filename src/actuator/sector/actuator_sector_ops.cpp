@@ -456,7 +456,7 @@ void write_netcdf_group(
     RealList vel_rel_normal(meta.vel_rel.size());
     for (int ib = 0; ib < meta.num_blades; ++ib) {
         for (int ir = 0; ir < static_cast<int>(nr); ++ir) {
-            const int ip = ib * static_cast<int>(nr) + ir;
+            const int ip = (ib * static_cast<int>(nr)) + ir;
             section_force[ip] = meta.blade_force[ip] * meta.dr[ir];
             vel_rel_theta[ip] = meta.vel_rel[ip].x();
             vel_rel_normal[ip] = meta.vel_rel[ip].y();
@@ -1075,7 +1075,7 @@ void ActSrcOp<ActuatorSector, ActSrcSector>::copy_to_device()
     // points of successive steps are at other azimuths), then project them
     const auto& meta = m_data.meta();
     const auto& loads =
-        fluid_force(m_data, m_loads, meta.section_load, m_fluid_load);
+        *fluid_force(m_data, m_loads, meta.section_load, m_fluid_load);
     const VecList* force = &grid.force;
     if ((m_data.info().load_accuracy == LoadAccuracy::second) &&
         !loads.empty() && (meta.projection_basis.size() == grid.pos.size())) {

@@ -74,7 +74,8 @@ void ActSrcOp<ActTrait, ActSrcLine>::copy_to_device()
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.pos.begin(), grid.pos.end(),
         m_pos.begin());
-    const auto& force = fluid_force(m_data, m_loads, grid.force, m_fluid_force);
+    const auto& force =
+        *fluid_force(m_data, m_loads, grid.force, m_fluid_force);
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, force.begin(), force.end(), m_force.begin());
     amrex::Gpu::copy(

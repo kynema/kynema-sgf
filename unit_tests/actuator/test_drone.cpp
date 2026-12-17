@@ -357,11 +357,11 @@ TEST_F(DroneActuatorTest, load_accuracy_is_mixed_unless_asked)
         DronePhysicsTest actuator(sim());
         actuator.pre_init_actions();
         actuator.post_init_actions();
-        auto* drone = dynamic_cast<kynema_sgf::actuator::ActModel<
-            kynema_sgf::actuator::Drone, kynema_sgf::actuator::ActSrcDrone>*>(
-            &actuator.get_act(0));
-        std::vector<LoadAccuracy> levels{drone->info().load_accuracy};
-        for (const auto& rotor : drone->meta().rotors) {
+        auto& drone = dynamic_cast<kynema_sgf::actuator::ActModel<
+            kynema_sgf::actuator::Drone, kynema_sgf::actuator::ActSrcDrone>&>(
+            actuator.get_act(0));
+        std::vector<LoadAccuracy> levels{drone.info().load_accuracy};
+        for (const auto& rotor : drone.meta().rotors) {
             levels.push_back(rotor->data.info().load_accuracy);
         }
         return levels;
@@ -426,9 +426,9 @@ TEST_F(DroneActuatorTest, actuator_attached_plane)
     ASSERT_EQ(locations.locations().size(), 12U);
 
     const auto local_first = kynema_sgf::vs::Vector{0.01_rt, 0.02_rt, 0.03_rt} -
-                             0.02_rt * kynema_sgf::vs::Vector::ihat() -
-                             0.03_rt * kynema_sgf::vs::Vector::khat() +
-                             0.01_rt * kynema_sgf::vs::Vector::jhat();
+                             (0.02_rt * kynema_sgf::vs::Vector::ihat()) -
+                             (0.03_rt * kynema_sgf::vs::Vector::khat()) +
+                             (0.01_rt * kynema_sgf::vs::Vector::jhat());
     const auto expected_first = frame->apply_point(local_first);
     EXPECT_NEAR(locations.locations()[0][0], expected_first.x(), test_tol);
     EXPECT_NEAR(locations.locations()[0][1], expected_first.y(), test_tol);

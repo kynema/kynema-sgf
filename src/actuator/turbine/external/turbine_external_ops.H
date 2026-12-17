@@ -425,7 +425,7 @@ void update_external_turbine_loads(datatype& data)
 template <typename datatype>
 void advance_external_turbine(datatype& data)
 {
-    // Advance external solver by specified number of sub-steps
+    // Advance external solver by specified number of substeps
     ext_step<datatype>(data);
 }
 
