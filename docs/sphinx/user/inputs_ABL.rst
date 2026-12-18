@@ -88,6 +88,11 @@ This section is for setting atmospheric boundary layer parameters.
    at the wall-modeled boundary. This is not a required argument because there are other options for
    setting up the surface temperature condition.
 
+   The flux is kinematic (K m/s) and positive upward: a positive value heats the air from below and
+   a negative value cools it. This holds for every option of :input_param:`ABL.wall_shear_stress_type`.
+   The value is not used by the temperature boundary condition when :input_param:`ABL.wall_het_model`
+   is "mol"; the flux then follows from :input_param:`ABL.monin_obukhov_length`.
+
 .. input_param:: ABL.surface_temp_timetable
 
    **type:** String, optional
@@ -244,7 +249,8 @@ This section is for setting atmospheric boundary layer parameters.
    **type:** String, optional, default = "Moeng"
 
    Wall shear stress model: options include
-   "constant", "local", "Schumann", and "Moeng"
+   "constant", "local", "Schumann", "Moeng" and "Donelan". The value is not case sensitive.
+   "Donelan" is a bulk drag law for flow over the ocean in strong winds; see :ref:`wall_models`.
 
 .. input_param:: ABL.bndry_output_format
 
