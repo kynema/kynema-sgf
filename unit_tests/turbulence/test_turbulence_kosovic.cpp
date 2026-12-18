@@ -1,3 +1,4 @@
+#include <limits>
 #include <array>
 #include <numbers>
 #include "gtest/gtest.h"
@@ -129,6 +130,34 @@ amrex::Real max_wall_ghost_nij(const kynema_sgf::Field& Nij, const int lev)
         });
     amrex::ParallelDescriptor::ReduceRealMax(val);
     return val;
+}
+
+// Velocity with a constant gradient, u_n = G_nj x_j, filled into ghosts too
+void init_linear_velocity(
+    kynema_sgf::Field& vel,
+    const amrex::Vector<amrex::Geometry>& geom,
+    const amrex::GpuArray<amrex::Real, 9>& grad)
+{
+    const int nlevels = vel.repo().num_active_levels();
+    for (int lev = 0; lev < nlevels; ++lev) {
+        const auto& dx = geom[lev].CellSizeArray();
+        const auto& problo = geom[lev].ProbLoArray();
+        const auto& vel_arrs = vel(lev).arrays();
+        amrex::ParallelFor(
+            vel(lev), vel.num_grow(),
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                const amrex::GpuArray<amrex::Real, 3> x{
+                    problo[0] + ((i + 0.5_rt) * dx[0]),
+                    problo[1] + ((j + 0.5_rt) * dx[1]),
+                    problo[2] + ((k + 0.5_rt) * dx[2])};
+                for (int n = 0; n < 3; ++n) {
+                    vel_arrs[nbx](i, j, k, n) = (grad[3 * n] * x[0]) +
+                                                (grad[(3 * n) + 1] * x[1]) +
+                                                (grad[(3 * n) + 2] * x[2]);
+                }
+            });
+    }
+    amrex::Gpu::streamSynchronize();
 }
 
 } // namespace
@@ -339,26 +368,7 @@ TEST_F(KosovicNijFormulaTest, nij_matches_strain_rotation_form)
     const amrex::GpuArray<amrex::Real, 9> grad{0.3_rt,  -1.1_rt, 0.7_rt,
                                                0.9_rt,  0.2_rt,  -0.6_rt,
                                                -0.4_rt, 1.3_rt,  -0.5_rt};
-    for (int lev = 0; lev < repo.num_active_levels(); ++lev) {
-        const auto& geom = mesh().Geom(lev);
-        const auto& dx = geom.CellSizeArray();
-        const auto& problo = geom.ProbLoArray();
-        const auto& vel_arrs = vel(lev).arrays();
-        amrex::ParallelFor(
-            vel(lev), vel.num_grow(),
-            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
-                const amrex::GpuArray<amrex::Real, 3> x{
-                    problo[0] + ((i + 0.5_rt) * dx[0]),
-                    problo[1] + ((j + 0.5_rt) * dx[1]),
-                    problo[2] + ((k + 0.5_rt) * dx[2])};
-                for (int n = 0; n < 3; ++n) {
-                    vel_arrs[nbx](i, j, k, n) = (grad[3 * n] * x[0]) +
-                                                (grad[(3 * n) + 1] * x[1]) +
-                                                (grad[(3 * n) + 2] * x[2]);
-                }
-            });
-    }
-    amrex::Gpu::streamSynchronize();
+    init_linear_velocity(vel, mesh().Geom(), grad);
 
     kynema_sgf::fvm::nonlinearsum(nij, vel);
 
@@ -371,7 +381,8 @@ TEST_F(KosovicNijFormulaTest, nij_matches_strain_rotation_form)
             R[a][b] = 0.5_rt * (grad[(3 * a) + b] - grad[(3 * b) + a]);
         }
     }
-    const amrex::Real tol = 1.0e-12_rt;
+    const amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
     for (int a = 0; a < 3; ++a) {
         for (int b = 0; b < 3; ++b) {
             amrex::Real expected = 0.0_rt;
