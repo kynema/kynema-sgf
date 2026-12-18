@@ -48,7 +48,10 @@ struct TurbulenceOp<Temperature>
         : m_tmodel(tmodel), m_fields(fields)
     {}
 
-    void operator()() { m_tmodel.update_alphaeff(m_fields.mueff); }
+    void operator()(const FieldState fstate)
+    {
+        m_tmodel.update_alphaeff(m_fields.mueff, fstate);
+    }
 
     turbulence::TurbulenceModel& m_tmodel;
     PDEFields& m_fields;

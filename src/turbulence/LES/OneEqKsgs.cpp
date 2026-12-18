@@ -134,7 +134,7 @@ void OneEqKsgsM84<Transport>::update_turbulent_viscosity(
         const auto& rho_arrs = den(lev).const_arrays();
         const auto& gradT_arrs = gradT(lev).const_arrays();
         const auto& tlscale_arrs = (this->m_turb_lscale)(lev).arrays();
-        const auto& tke_arrs = (*this->m_tke)(lev).const_arrays();
+        const auto& tke_arrs = (*this->m_tke).state(fstate)(lev).const_arrays();
         const auto& buoy_prod_arrs = (this->m_buoy_prod)(lev).arrays();
         const auto& shear_prod_arrs = (this->m_shear_prod)(lev).arrays();
         const auto& beta_arrs = (*beta)(lev).const_arrays();
@@ -176,7 +176,8 @@ void OneEqKsgsM84<Transport>::update_turbulent_viscosity(
 }
 
 template <typename Transport>
-void OneEqKsgsM84<Transport>::update_alphaeff(Field& alphaeff)
+void OneEqKsgsM84<Transport>::update_alphaeff(
+    Field& alphaeff, const FieldState /*fstate*/)
 {
 
     BL_PROFILE("kynema-sgf::" + this->identifier() + "::update_alphaeff");
