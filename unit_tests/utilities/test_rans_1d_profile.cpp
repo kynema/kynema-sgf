@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <string>
 #include <fstream>
 #include "ks_test_utils/AmrexTest.H"
 #include "src/utilities/io_utils.H"
@@ -26,7 +28,7 @@ TEST(Rans1DProfile, reads_five_columns)
     }
     amrex::ParallelDescriptor::Barrier();
     const auto prof = kynema_sgf::ioutils::read_rans_1d_profile(fname);
-    ASSERT_EQ(prof.z.size(), 4u);
+    ASSERT_EQ(prof.z.size(), 4U);
     const amrex::Vector<amrex::Real> z{0.0_rt, 500.0_rt, 500.0_rt, 1000.0_rt};
     const amrex::Vector<amrex::Real> u{3.5_rt, 15.0_rt, 15.0_rt, 15.0_rt};
     const amrex::Vector<amrex::Real> v{0.5_rt, -1.0_rt, -1.0_rt, 0.0_rt};
@@ -40,6 +42,33 @@ TEST(Rans1DProfile, reads_five_columns)
         EXPECT_EQ(prof.tke[n], tke[n]);
     }
     amrex::ParallelDescriptor::Barrier();
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::remove(fname.c_str());
+    }
+}
+
+// A line with the wrong number of entries, or with an entry that is not
+// wholly a number, stops the run; this includes a bad entry after the fifth
+TEST(Rans1DProfile, rejects_malformed_lines)
+{
+    const amrex::Vector<std::string> bad_lines{
+        "0 3.5 0.5 0.9",      "0 3.5 0.5 0 0.9 1.0", "0 3.5 abc 0 0.9",
+        "0 3.5 0.5 0 0.9 1e", "0 3.5 0.5 0 0.9x",    "0 3.5 0.5 0 0.9 1e9999",
+        "0 3.5 0.5 0 0.9 abc"};
+    const std::string fname = "rans_1d_reader_bad_test.info";
+    for (const auto& bad : bad_lines) {
+        SCOPED_TRACE(bad);
+        if (amrex::ParallelDescriptor::IOProcessor()) {
+            std::ofstream os(fname);
+            os << "# z u v w tke\n";
+            os << bad << "\n";
+        }
+        amrex::ParallelDescriptor::Barrier();
+        EXPECT_THROW(
+            kynema_sgf::ioutils::read_rans_1d_profile(fname),
+            amrex::RuntimeError);
+        amrex::ParallelDescriptor::Barrier();
+    }
     if (amrex::ParallelDescriptor::IOProcessor()) {
         std::remove(fname.c_str());
     }

@@ -73,11 +73,20 @@ Rans1DProfile read_rans_1d_profile(const std::string& fname)
         }
         std::istringstream iss(line);
         amrex::Vector<amrex::Real> vals;
-        amrex::Real val;
-        while (iss >> val) {
+        // Convert one whitespace-separated entry at a time so that an entry
+        // that is not wholly a number is caught wherever it sits in the line
+        std::string token;
+        bool bad_token = false;
+        while (iss >> token) {
+            std::istringstream tss(token);
+            amrex::Real val = 0.0;
+            char extra = '\0';
+            if (!(tss >> val) || (tss >> extra)) {
+                bad_token = true;
+                break;
+            }
             vals.push_back(val);
         }
-        const bool bad_token = !iss.eof();
         if (bad_token || (vals.size() != 5)) {
             amrex::Abort(
                 "ABL.rans_1dprofile_file: line " + std::to_string(lineno) +
