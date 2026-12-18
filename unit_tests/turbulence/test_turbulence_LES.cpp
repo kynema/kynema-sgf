@@ -453,7 +453,7 @@ TEST_F(TurbLESTest, test_AMD_setup_calc)
 
     // Check values of alphaeff
     auto& alphaeff = sim().repo().declare_cc_field("alphaeff");
-    tmodel.update_alphaeff(alphaeff);
+    tmodel.update_alphaeff(alphaeff, kynema_sgf::FieldState::New);
     const auto ae_min_val = utils::field_min(alphaeff);
     const auto ae_max_val = utils::field_max(alphaeff);
     const amrex::Real amd_ae_answer =

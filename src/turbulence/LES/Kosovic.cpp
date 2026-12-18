@@ -257,7 +257,8 @@ void Kosovic<Transport>::update_turbulent_viscosity(
 }
 
 template <typename Transport>
-void Kosovic<Transport>::update_alphaeff(Field& alphaeff)
+void Kosovic<Transport>::update_alphaeff(
+    Field& alphaeff, const FieldState /*fstate*/)
 {
     BL_PROFILE("kynema-sgf::" + this->identifier() + "::update_alphaeff");
 

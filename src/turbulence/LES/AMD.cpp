@@ -131,7 +131,7 @@ void AMD<Transport>::update_turbulent_viscosity(
 
 // Update the effective thermal diffusivity field
 template <typename Transport>
-void AMD<Transport>::update_alphaeff(Field& alphaeff)
+void AMD<Transport>::update_alphaeff(Field& alphaeff, const FieldState fstate)
 {
 
     BL_PROFILE("kynema-sgf::" + this->identifier() + "::update_alphaeff");
@@ -140,8 +140,9 @@ void AMD<Transport>::update_alphaeff(Field& alphaeff)
     const auto& geom_vec = repo.mesh().Geom();
     const amrex::Real C_poincare = m_C;
 
-    fvm::gradient(*m_gradVel, m_vel);
-    fvm::gradient(*m_gradT, m_temperature);
+    fvm::gradient(*m_gradVel, m_vel.state(fstate));
+    fvm::gradient(*m_gradT, m_temperature.state(fstate));
+    const auto& den = m_rho.state(fstate);
     auto& gradVel = *m_gradVel;
     auto& gradT = *m_gradT;
 
@@ -152,7 +153,7 @@ void AMD<Transport>::update_alphaeff(Field& alphaeff)
         const auto& dx = geom.CellSizeArray();
         const auto& gradVel_arrs = gradVel(lev).const_arrays();
         const auto& gradT_arrs = gradT(lev).const_arrays();
-        const auto& rho_arrs = m_rho(lev).const_arrays();
+        const auto& rho_arrs = den(lev).const_arrays();
         const auto& alpha_arrs = alphaeff(lev).arrays();
         amrex::ParallelFor(
             alphaeff(lev), [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
