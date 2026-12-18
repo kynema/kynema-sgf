@@ -216,6 +216,44 @@ void incflo::ApplyPredictor(
             icns().fields().field.num_grow());
     }
 
+    // A repeated step with overset starts with data received for the new time
+    // in the masked cells of the new state. The predictor rewrites the new
+    // state from the old one, so that data is kept aside and put back
+    const bool keep_overset_data =
+        m_sim.has_overset() && (fixed_point_iteration > 0);
+    std::unique_ptr<kynema_sgf::ScratchField> velocity_received;
+    amrex::Vector<std::unique_ptr<kynema_sgf::ScratchField>> scalars_received;
+    if (keep_overset_data) {
+        velocity_received = m_repo.create_scratch_field(
+            velocity_new.num_comp(), 0, kynema_sgf::FieldLoc::CELL);
+        kynema_sgf::field_ops::copy(
+            *velocity_received, velocity_new, 0, 0, velocity_new.num_comp(), 0);
+        for (auto& eqn : scalar_eqns()) {
+            const auto& field = eqn->fields().field;
+            scalars_received.emplace_back(m_repo.create_scratch_field(
+                field.num_comp(), 0, kynema_sgf::FieldLoc::CELL));
+            kynema_sgf::field_ops::copy(
+                *scalars_received.back(), field, 0, 0, field.num_comp(), 0);
+        }
+    }
+    const auto restore_overset_data =
+        [this](kynema_sgf::Field& field, const kynema_sgf::ScratchField& data) {
+            const auto& mask_cell = m_repo.get_int_field("mask_cell");
+            for (int lev = 0; lev < m_repo.num_active_levels(); ++lev) {
+                const auto& fld = field(lev).arrays();
+                const auto& received = data(lev).const_arrays();
+                const auto& mask = mask_cell(lev).const_arrays();
+                amrex::ParallelFor(
+                    field(lev), amrex::IntVect(0), field.num_comp(),
+                    [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k, int n) {
+                        if (mask[nbx](i, j, k) == 0) {
+                            fld[nbx](i, j, k, n) = received[nbx](i, j, k, n);
+                        }
+                    });
+            }
+            amrex::Gpu::streamSynchronize();
+        };
+
     // *************************************************************************************
     // Compute viscosity / diffusive coefficients
     // *************************************************************************************
@@ -311,6 +349,7 @@ void incflo::ApplyPredictor(
     // Perform scalar update one at a time. This is to allow an
     // updated density at `n+1/2` to be computed before other scalars use it
     // when computing their source terms.
+    int scalar_index = 0;
     for (auto& eqn : scalar_eqns()) {
         // Compute explicit advection
         eqn->compute_advection_term(kynema_sgf::FieldState::Old);
@@ -322,6 +361,10 @@ void incflo::ApplyPredictor(
         eqn->compute_predictor_rhs(m_diff_type);
 
         auto& field = eqn->fields().field;
+        if (keep_overset_data) {
+            restore_overset_data(field, *scalars_received[scalar_index]);
+        }
+        ++scalar_index;
         if (m_diff_type != DiffusionType::Explicit) {
             amrex::Real dt_diff = (m_diff_type == DiffusionType::Implicit)
                                       ? m_time.delta_t()
@@ -369,6 +412,9 @@ void incflo::ApplyPredictor(
     // Evaluate right hand side and store in velocity
     // *************************************************************************************
     icns().compute_predictor_rhs(m_diff_type);
+    if (keep_overset_data) {
+        restore_overset_data(velocity_new, *velocity_received);
+    }
 
     if (m_verbose > 2) {
         PrintMaxVelLocations("after predictor rhs");
