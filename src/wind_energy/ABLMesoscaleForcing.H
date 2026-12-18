@@ -27,7 +27,7 @@ public:
     // mom_v_error() and theta_error(): the line centroids of the plane
     // averages the forcing is computed from (finest level), or the input
     // file heights for tendency forcing
-    const amrex::Vector<amrex::Real>& forcing_heights() const
+    [[nodiscard]] const amrex::Vector<amrex::Real>& forcing_heights() const
     {
         return m_forcing_ht;
     }
