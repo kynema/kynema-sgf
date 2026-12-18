@@ -88,8 +88,13 @@ void FieldRefinement::operator()(
     }
     const bool tag_grad = level <= m_max_lev_grad;
     if (tag_grad) {
-        if (m_field != nullptr) {
+        if ((m_field != nullptr) && m_field->has_fillpatch_op()) {
             m_field->fillpatch(level, time, (*m_field)(level), 1);
+        } else if (m_field != nullptr) {
+            // A field without a fill operator: exchange the ghost cells
+            // between the boxes of this level only
+            (*m_field)(level).FillBoundary(
+                m_sim.repo().mesh().Geom(level).periodicity());
         } else if (m_int_field != nullptr) {
             (*m_int_field)(level).FillBoundary(
                 m_sim.repo().mesh().Geom(level).periodicity());
