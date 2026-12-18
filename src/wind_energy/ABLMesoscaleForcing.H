@@ -23,6 +23,15 @@ public:
         const amrex::Array2D<amrex::Real, 0, 3, 0, 3>& m,
         amrex::Array2D<amrex::Real, 0, 3, 0, 3>& im);
 
+    // Heights of the forcing profiles returned by mom_u_error(),
+    // mom_v_error() and theta_error(): the line centroids of the plane
+    // averages the forcing is computed from (finest level), or the input
+    // file heights for tendency forcing
+    const amrex::Vector<amrex::Real>& forcing_heights() const
+    {
+        return m_forcing_ht;
+    }
+
 protected:
     const SimTime& m_time;
     const amrex::AmrCore& m_mesh;
@@ -40,6 +49,9 @@ protected:
     // planar averaging heights
     amrex::Vector<amrex::Real> m_zht;
     int m_nht{0}; // set by derived ABLMesoForcing[Mom|Temp] class
+
+    // heights of the forcing profiles (see forcing_heights())
+    amrex::Vector<amrex::Real> m_forcing_ht;
 
     //
     // regression vars for indirect forcing
