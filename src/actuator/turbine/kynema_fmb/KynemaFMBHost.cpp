@@ -680,10 +680,55 @@ void calculate_aerodynamic_loads(::ext_turb::KynemaFMBTurbine& fi)
     fi.interface->Aerodynamics().CalculateNodalLoads();
 }
 
+namespace {
+// Aerodynamic node loads of each body, then the hub node load
+StructuralLoadHistory::Loads
+structural_loads(const ::ext_turb::KynemaFMBTurbine& fi)
+{
+    StructuralLoadHistory::Loads loads;
+    for (const auto& body : fi.interface->Aerodynamics().bodies) {
+        loads.insert(loads.end(), body.node_f.begin(), body.node_f.end());
+    }
+    loads.push_back(fi.interface->Turbine().hub_node.loads);
+    return loads;
+}
+
+void set_structural_loads(
+    ::ext_turb::KynemaFMBTurbine& fi, const StructuralLoadHistory::Loads& loads)
+{
+    size_t i = 0;
+    for (auto& body : fi.interface->Aerodynamics().bodies) {
+        for (auto& nf : body.node_f) {
+            nf = loads[i++];
+        }
+    }
+    fi.interface->Turbine().hub_node.loads = loads[i];
+}
+} // namespace
+
+void predict_structural_loads(
+    ::ext_turb::KynemaFMBTurbine& fi,
+    const double time,
+    const double dt_new,
+    const bool enabled)
+{
+    fi.load_history.record(structural_loads(fi), time);
+    if (enabled && !fi.one_way_coupled) {
+        fi.load_history.predict(dt_new);
+    }
+}
+
 void update_turbine_model(::ext_turb::KynemaFMBTurbine& fi, bool advance)
 {
     ++fi.substep_counter;
     if (advance) {
+        // Predicted loads at the end of the substep
+        if (fi.load_history.predicted) {
+            set_structural_loads(
+                fi, fi.load_history.at(
+                        static_cast<double>(fi.substep_counter) /
+                        static_cast<double>(fi.num_substeps)));
+        }
         // individual turbine step, do not output every step
         bool converged = fi.interface->Step();
         if (!converged) {

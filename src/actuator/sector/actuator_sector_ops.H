@@ -4,6 +4,7 @@
 #include "src/actuator/sector/ActuatorSector.H"
 #include "src/actuator/actuator_ops.H"
 #include "src/actuator/actuator_utils.H"
+#include "src/actuator/load_prediction.H"
 #include "src/core/FieldRepo.H"
 
 #include <cstddef>
@@ -63,6 +64,13 @@ void build_gaussian_table(ActuatorSectorData& meta);
 
 amrex::Real timestep_width(const CFDSim& sim);
 
+// Rotor and body kinematics of the load evaluation, at time tload
+void set_load_kinematics(ActuatorSector::DataType& data, amrex::Real tload);
+
+// Force at the swept projection points of blade-section loads
+void project_section_loads(
+    const ActuatorSectorData& meta, const VecList& loads, VecList& force);
+
 ActuatorRefinementGeometry refinement_geometry(
     const ActuatorSectorData& meta, const std::string& label, amrex::Real time);
 
@@ -107,6 +115,13 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real gaussian_norm_3d()
 } // namespace kynema_sgf::actuator::sector
 
 namespace kynema_sgf::actuator::ops {
+
+template <>
+struct LoadAccuracyTraits<ActuatorSector>
+{
+    static constexpr LoadAccuracy default_accuracy = LoadAccuracy::mixed;
+    static constexpr bool has_mixed = true;
+};
 
 template <>
 struct ReadInputsOp<ActuatorSector, ActSrcSector>
@@ -155,7 +170,12 @@ struct PrescribeModelMotionOp<ActuatorSector, ActSrcSector>
 template <>
 struct ComputeLoadsOp<ActuatorSector, ActSrcSector>
 {
+    // Loads at the time of the sampled fluid velocity, with the rotor and
+    // body kinematics at that time
     void operator()(ActuatorSector::DataType& data);
+
+    // Loads with the current load kinematics
+    static void evaluate(ActuatorSector::DataType& data);
 };
 
 template <>
@@ -197,6 +217,11 @@ private:
     DeviceVecList m_epsilon;
     amrex::Gpu::DeviceVector<amrex::Real> m_gaussian_table;
 
+    // History of the blade-section loads (blade frame)
+    LoadHistory m_loads;
+    VecList m_fluid_load;
+    VecList m_fluid_force;
+
     void copy_to_device();
 
 public:
@@ -208,6 +233,8 @@ public:
     void initialize();
 
     void setup_op() { copy_to_device(); }
+
+    amrex::Vector<LoadHistory*> load_histories() { return {&m_loads}; }
 
     void
     operator()(int lev, const amrex::MFIter& mfi, const amrex::Geometry& geom);
