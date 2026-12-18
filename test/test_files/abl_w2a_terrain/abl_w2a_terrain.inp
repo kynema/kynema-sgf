@@ -38,6 +38,8 @@ CoriolisForcing.north_vector = 0.0 1.0 0.0
 CoriolisForcing.latitude = 90.0
 CoriolisForcing.rotational_time_period = 125663.706143592
 GeostrophicForcing.geostrophic_wind = 10.0 0.0 0.0
+DragForcing.ib_method = stair_step
+DragForcing.stair_step.wall_model = log_law
 DragForcing.sponge_strength = 0
 
 temperature.source_terms = DragTempForcing
@@ -63,6 +65,7 @@ ABL.bndry_output_format = native
 
 OceanWaves.label = W2A1
 OceanWaves.W2A1.type = W2AWaves
+OceanWaves.W2A1.fft_reconstruction = pruned_deterministic
 OceanWaves.W2A1.HOS_modes_filename = ../ow_w2a/modes_HOS_SWENSE.dat
 # Offset to include wave troughs in domain
 OceanWaves.W2A1.zero_sea_level = 10

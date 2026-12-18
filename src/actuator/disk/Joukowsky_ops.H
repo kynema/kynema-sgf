@@ -123,8 +123,7 @@ struct InitDataOp<Joukowsky, ActSrcDisk>
     }
 };
 
-/**
-  \brief Compute Forces following procedures of Sorenson 2020
+/*  Compute Forces following procedures of Sorenson 2020
 
   Follow the procedure for computing body forces and applying tip/root
   corrections using a Joukowsky disk as outlined in:
@@ -137,7 +136,7 @@ struct InitDataOp<Joukowsky, ActSrcDisk>
   disc computations of wind turbines,
   Wind Energ. Sci. Discuss. [preprint], https://doi.org/10.5194/wes-2022-108
   https://wes.copernicus.org/preprints/wes-2022-108/
- */
+*/
 template <>
 struct ComputeLoadsOp<Joukowsky, ActSrcDisk>
 {
@@ -256,7 +255,8 @@ struct ComputeLoadsOp<Joukowsky, ActSrcDisk>
         int ip = 0;
 
         const auto dTheta = kynema_sgf::utils::two_pi() / ddata.num_vel_pts_t;
-        const auto current_time = data.sim().time().current_time();
+        // Sampled fluid time (start of the step the forces are for)
+        const auto current_time = data.info().sample_time;
 
         for (int i = 0; i < ddata.num_vel_pts_r; i++) {
             const amrex::Real& F = ddata.tip_correction[i];
@@ -365,13 +365,13 @@ struct ProcessOutputsOp<Joukowsky, ActSrcDisk>
 {
 private:
     const Joukowsky::DataType& m_data;
-    //! Path to the output directory (specified by Actuator physics class)
+    // Path to the output directory (specified by Actuator physics class)
     std::string m_out_dir;
 
-    //! NetCDF output filename for this turbine
+    // NetCDF output filename for this turbine
     std::string m_nc_filename;
 
-    //! Output interval (specified in input file)
+    // Output interval (specified in input file)
     int m_out_freq{10};
 
 public:

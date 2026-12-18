@@ -5,6 +5,8 @@ Terrain Model
 
 An immersed boundary forcing method (IBFM) is used to represent the terrain. In this method,
 the effect of the terrain is modeled using a forcing term in the momentum and energy equation. 
+This page describes the ``stair_step`` method (:input_param:`DragForcing.ib_method`), whose
+parameters are specified under ``DragForcing.stair_step``.
 
 The forcing term in the momentum equation is given by: 
 
@@ -21,28 +23,28 @@ of the drag coefficient term and the forcing term for the energy equation can be
 
 The original formulation is designed for low Reynolds number cases and does not include a 
 method for applying a wall function. We propose the use of a forcing function to include 
-the wall effects. 
+the wall effects (:input_param:`DragForcing.stair_step.wall_model` = ``log_law``). 
 
-First, compute the friction velocity from location k+1: 
+First, compute the friction velocity from location k+1, whose center is :math:`1.5\Delta z` from the wall: 
 
 .. math::
 
-   u_*= |u_i[k+1]| \frac {\kappa}{\log [(z_{k+1}-z_k)/z0]}
+   u_*= |u_i[k+1]| \frac {\kappa}{\log [1.5 \Delta z/z_0] - \psi_m}
 
 The expected wind speed at cell k is computed as follows: 
 
 .. math::
 
-   |u_n|= \frac{u_*}{\kappa} \log [0.5 (z_{k+1}-z_k)/z0]
+   |u_n|= \frac{u_*}{\kappa} \left( \log [0.5 \Delta z/z_0] - \psi_m \right)
 
-The methodology can be extended to include stability functions in a straight forward manner. The forcing 
-term is computed as 
+Here :math:`\psi_m` is the Monin-Obukhov stability correction evaluated at each height, which is zero
+for neutral conditions. The forcing term is computed as 
 
 .. math::
 
-   F_i= - \frac {|u[k]| \hat{c} - |u_n|\hat{l}} {\tau}
+   F_i= - \frac {|u[k]| \hat{c} - |u_n|\hat{l}} {\tau}, \qquad \tau = c_{bc} \Delta t
 
-
+where :math:`c_{bc}` is :input_param:`DragForcing.stair_step.bc_forcing_time_factor`.
 
 Here :math:`\hat{c}=(1,1,1)` is the existing normal vector from the grid and :math:`\hat{l}=(ux,uy,0)/|u_n|` is the value 
 from the log law. The calculation of :math:`\hat{l}` and :math:`u_*` can be modified in the future align with the normal (following 

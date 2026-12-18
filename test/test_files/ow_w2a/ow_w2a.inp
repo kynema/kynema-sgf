@@ -18,6 +18,7 @@ io.outputs = density velocity p vof ow_levelset ow_velocity
 
 OceanWaves.label = W2A1
 OceanWaves.W2A1.type = W2AWaves
+OceanWaves.W2A1.fft_reconstruction = pruned_deterministic
 OceanWaves.W2A1.HOS_modes_filename = modes_HOS_SWENSE.dat
 OceanWaves.W2A1.zero_sea_level=1000
 OceanWaves.W2A1.relax_zone_gen_length=900

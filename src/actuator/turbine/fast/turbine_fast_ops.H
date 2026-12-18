@@ -157,7 +157,6 @@ struct ReadInputsOp<TurbineFast, SrcTrait>
     }
 };
 
-// Note: inline is necessary here to avoid duplicate symbol errors
 template <>
 inline void
 determine_influenced_procs<TurbineFast>(typename TurbineFast::DataType& data)
@@ -165,7 +164,6 @@ determine_influenced_procs<TurbineFast>(typename TurbineFast::DataType& data)
     external_determine_influenced_procs<TurbineFast::DataType>(data);
 }
 
-// Note: inline is necessary here to avoid duplicate symbol errors
 template <>
 inline void write_checkpoint<TurbineFast>(
     typename TurbineFast::DataType& data, const std::string& chkname)
@@ -173,7 +171,12 @@ inline void write_checkpoint<TurbineFast>(
     external_write_checkpoint<TurbineFast::DataType>(data, chkname);
 }
 
-// Note: inline is necessary here to avoid duplicate symbol errors
+template <>
+inline void stage_checkpoint<TurbineFast>(typename TurbineFast::DataType& data)
+{
+    external_stage_checkpoint<TurbineFast::DataType>(data);
+}
+
 template <>
 inline void determine_root_proc<TurbineFast>(
     typename TurbineFast::DataType& data, amrex::Vector<int>& act_proc_count)
@@ -271,13 +274,13 @@ struct ProcessOutputsOp<TurbineFast, SrcTrait>
 private:
     typename TurbineFast::DataType& m_data;
 
-    //! Path to the output directory (specified by Actuator physics class)
+    // Path to the output directory (specified by Actuator physics class)
     std::string m_out_dir;
 
-    //! NetCDF output filename for this turbine
+    // NetCDF output filename for this turbine
     std::string m_nc_filename;
 
-    //! Output interval (specified in input file)
+    // Output interval (specified in input file)
     int m_out_freq{10};
 
 public:

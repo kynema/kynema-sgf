@@ -405,8 +405,9 @@ ActuatorSector
 """"""""""""""
 
 The ``ActuatorSector`` model represents rotating blades by computing blade
-loads at the midpoint blade locations and sweeping those loads through the time
-step during Gaussian projection. If the time step is small enough, the adaptive
+loads with the blade kinematics at the midpoint of the time step and sweeping
+those loads through the time step during Gaussian projection. The velocity for
+the loads is sampled at the blade positions at the start of the time step. If the time step is small enough, the adaptive
 swept quadrature uses one point per radial station and the model naturally
 reduces to an actuator-line-like projection.
 
@@ -633,6 +634,19 @@ Example for ``ActuatorSector``::
    kernel, where ``x = (r / epsilon)^2``. The code derives the number of table
    intervals from the linear interpolation error bound over
    ``0 <= x <= support_radius_over_epsilon^2``.
+
+.. input_param:: Actuator.ActuatorSector.swirl_correction
+
+   **type:** Boolean, optional, default = ``false``
+
+   The velocity is sampled at the blade positions at the start of the time
+   step, while the loads are evaluated with the blade at the middle of the
+   step. When ``true``, the deviation of the sampled velocity from its average
+   over the rotor (the induced swirl, which turns with the blades) is carried
+   from the blade frame at the sample time to the blade frame at the middle of
+   the step; the rotor average (the freestream) is left unchanged. This reduces
+   the time-step error of the loads in axial and hover-like inflow. Also
+   available for ``Drone`` rotors.
 
 .. input_param:: Actuator.ActuatorSector.output_interval
 
@@ -1317,7 +1331,7 @@ criteria for mesh adaptation:
 
 where the ``field_error`` is the value above which the cells should be
 tagged for refinement. Here is an example using the
-uniform_ct_disk_dynamic_adaptation regression test:
+``uniform_ct_disk_dynamic_adaptation`` regression test:
 
 .. image:: ./uniform_ct_disk_dynamic_adaptation.gif
    :width: 300pt

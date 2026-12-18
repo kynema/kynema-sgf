@@ -380,6 +380,8 @@ void Flather::set_velocity(
     const auto grav_z = -m_gravity[2];
     const auto vscale_min = m_velocity_scale_factor_min;
     const auto vscale_max = m_velocity_scale_factor_max;
+    // Tangential components exist only in the cell-centered velocity
+    const bool set_tangential = (numcomp == AMREX_SPACEDIM);
 
     for (amrex::OrientationIter oit; oit != nullptr; ++oit) {
         const auto ori = oit();
@@ -619,12 +621,34 @@ void Flather::set_velocity(
                     // edge case 4 (boundary_h <= vof_tol)
                     arr(iv, fcomp) = local_vel;
                 }
+
+                // When the normal velocity follows the interior profile as an
+                // outflow, the tangential velocities are taken from the
+                // interior as well (unscaled), completing the outflow
+                // condition. Otherwise, the external tangential velocities
+                // would be imposed on fluid leaving the domain.
+                const bool interior_outflow =
+                    outflow && !(prescribed_inflow || override_interior);
+                if (set_tangential && interior_outflow) {
+                    for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                        if (n != idir) {
+                            arr(iv, n) = ref_arr(iv_adj_cc, n);
+                        }
+                    }
+                }
             });
-            utils::extend_boundary_ghost_layers(bx, arr, ori, fcomp, 1);
+            utils::extend_boundary_ghost_layers(
+                bx, arr, ori, set_tangential ? 0 : fcomp,
+                set_tangential ? numcomp : 1);
         }
-        utils::fill_transverse_ghosts(
-            mfab, geom, fld.bcrec(), ori, fcomp, 1,
-            numcomp == 1 ? orig_comp : fcomp);
+        if (set_tangential) {
+            utils::fill_transverse_ghosts(
+                mfab, geom, fld.bcrec(), ori, 0, numcomp, 0);
+        } else {
+            utils::fill_transverse_ghosts(
+                mfab, geom, fld.bcrec(), ori, fcomp, 1,
+                numcomp == 1 ? orig_comp : fcomp);
+        }
     }
 }
 
