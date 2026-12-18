@@ -129,7 +129,8 @@ void KransAxell::operator()(
     auto const& shear_prod_arrs = m_shear_prod(lev).const_arrays();
     auto const& buoy_prod_arrs = m_buoy_prod(lev).const_arrays();
     auto const& dissip_arrs = m_dissip(lev).arrays();
-    auto const& tke_arrs = m_tke(lev).const_arrays();
+    auto const& tke_arrs =
+        m_tke.state(field_impl::dof_state(fstate))(lev).const_arrays();
     auto const& ref_theta_arrs = (*m_ref_theta_scratch)(lev).const_arrays();
 
     // Main kernel
