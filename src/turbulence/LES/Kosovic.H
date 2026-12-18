@@ -34,7 +34,7 @@ public:
     void post_advance_work() override {}
 
     // Update the effective thermal diffusivity field
-    void update_alphaeff(Field& alphaeff) override;
+    void update_alphaeff(Field& alphaeff, FieldState fstate) override;
 
     // Parse turbulence model coefficients
     void parse_model_coeffs() override;

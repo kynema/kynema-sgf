@@ -1,7 +1,10 @@
 #ifndef KYNEMA_FMB_TYPES_H
 #define KYNEMA_FMB_TYPES_H
 
+#include <array>
+#include <cstddef>
 #include <iomanip>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -22,7 +25,76 @@ class TurbineInterface;
 
 namespace sgf_fmb {
 
-static std::string checkpoint_filename(int time_index, std::string turbine_name)
+/* Structural loads of the last two steps, f^n and f^{n-1}, and the loads the
+ *  structure advances with, f^{n+1} = f^n + r (f^n - f^{n-1}) with
+ *  r = dt^{n+1} / dt^n (Kynema-FMB FSI algorithm, step 1)
+ *
+ *  Loads: forces and moments, aerodynamic node loads of each body, then the
+ *  hub node. Recording at a new time shifts f^n to f^{n-1}; at the time of
+ *  f^n replaces f^n.
+ */
+struct StructuralLoadHistory
+{
+    using Loads = std::vector<std::array<double, 6>>;
+
+    Loads n;
+    Loads nm1;
+    Loads np1;
+    double time_n{std::numeric_limits<double>::lowest()};
+    double time_nm1{std::numeric_limits<double>::lowest()};
+    bool has_n{false};
+    bool has_nm1{false};
+    // np1 holds f^{n+1} for the coming step
+    bool predicted{false};
+
+    void record(const Loads& loads, const double time)
+    {
+        if (has_n && (time > time_n)) {
+            nm1 = n;
+            time_nm1 = time_n;
+            has_nm1 = true;
+        }
+        n = loads;
+        time_n = time;
+        has_n = true;
+        if (has_nm1 && (nm1.size() != n.size())) {
+            has_nm1 = false;
+        }
+        predicted = false;
+    }
+
+    // f^{n+1} into np1; False without f^{n-1}
+    bool predict(const double dt_new)
+    {
+        predicted = has_n && has_nm1 && (time_n > time_nm1);
+        if (!predicted) {
+            return false;
+        }
+        const double r = dt_new / (time_n - time_nm1);
+        np1 = n;
+        for (size_t i = 0; i < n.size(); ++i) {
+            for (size_t c = 0; c < 6; ++c) {
+                np1[i][c] += r * (n[i][c] - nm1[i][c]);
+            }
+        }
+        return true;
+    }
+
+    // Loads at t^n + frac * dt^{n+1}, between f^n and f^{n+1}
+    [[nodiscard]] Loads at(const double frac) const
+    {
+        Loads loads = n;
+        for (size_t i = 0; i < n.size(); ++i) {
+            for (size_t c = 0; c < 6; ++c) {
+                loads[i][c] += frac * (np1[i][c] - n[i][c]);
+            }
+        }
+        return loads;
+    }
+};
+
+inline std::string
+checkpoint_filename(int time_index, const std::string& turbine_name)
 {
     std::stringstream idx_str;
     idx_str << "kynema_fmb_" << std::setfill('0') << std::setw(5) << time_index
@@ -66,13 +138,13 @@ struct KynemaFMBTurbine : public ext_turb::ExternalTurbine
             length_position_at_force(2));
         buffer_ori.resize(length_orientation());
 
-        ptr_cf = &buffer_cf[0];
-        ptr_pv = &buffer_pv[0];
-        ptr_sv = &buffer_sv[0];
-        ptr_fv = &buffer_fv[0];
-        ptr_f = &buffer_f[0];
-        ptr_pf = &buffer_pf[0];
-        ptr_ori = &buffer_ori[0];
+        ptr_cf = buffer_cf.data();
+        ptr_pv = buffer_pv.data();
+        ptr_sv = buffer_sv.data();
+        ptr_fv = buffer_fv.data();
+        ptr_f = buffer_f.data();
+        ptr_pf = buffer_pf.data();
+        ptr_ori = buffer_ori.data();
     }
 
     void populate_buffers(bool one_way_coupled);
@@ -82,59 +154,66 @@ struct KynemaFMBTurbine : public ext_turb::ExternalTurbine
     void save_and_zero_aerodynamic_loads();
 
     /* Helper functions for navigating indices */
-    int body_index(int id) const;
+    [[nodiscard]] int body_index(int id) const;
 
-    int node_index(int id) const;
+    [[nodiscard]] int node_index(int id) const;
 
     /* Data access functions needed for every turbine type */
 
-    float* position_at_vel(int dir) const override
+    [[nodiscard]] float* position_at_vel(int dir) const override
     {
-        return ptr_pv + dir * length_fluid_velocity(0);
+        return ptr_pv +
+               (static_cast<std::ptrdiff_t>(dir) * length_fluid_velocity(0));
     }
 
-    float* solid_velocity(int dir) const override
+    [[nodiscard]] float* solid_velocity(int dir) const override
     {
-        return ptr_sv + dir * length_fluid_velocity(0);
+        return ptr_sv +
+               (static_cast<std::ptrdiff_t>(dir) * length_fluid_velocity(0));
     }
 
-    float* fluid_velocity(int dir) const override
+    [[nodiscard]] float* fluid_velocity(int dir) const override
     {
-        return ptr_fv + dir * length_fluid_velocity(0);
+        return ptr_fv +
+               (static_cast<std::ptrdiff_t>(dir) * length_fluid_velocity(0));
     }
 
-    float* force(int dir) const override
+    [[nodiscard]] float* force(int dir) const override
     {
-        return ptr_f + dir * length_force(0);
+        return ptr_f + (static_cast<std::ptrdiff_t>(dir) * length_force(0));
     }
 
-    float* position_at_force(int dir) const override
+    [[nodiscard]] float* position_at_force(int dir) const override
     {
-        return ptr_pf + dir * length_position_at_force(0);
+        return ptr_pf +
+               (static_cast<std::ptrdiff_t>(dir) * length_position_at_force(0));
     }
 
-    float* chord_at_force() const override { return ptr_cf; }
+    [[nodiscard]] float* chord_at_force() const override { return ptr_cf; }
 
-    float* orientation() const override { return ptr_ori; }
+    [[nodiscard]] float* orientation() const override { return ptr_ori; }
 
-    int length_fluid_velocity(int dir) const override
-    {
-        return length_force(dir);
-    }
-
-    int length_force(int /*dir*/) const override;
-
-    int length_position_at_force(int dir) const override
+    [[nodiscard]] int length_fluid_velocity(int dir) const override
     {
         return length_force(dir);
     }
 
-    int length_orientation() const override
+    [[nodiscard]] int length_force(int /*dir*/) const override;
+
+    [[nodiscard]] int length_position_at_force(int dir) const override
+    {
+        return length_force(dir);
+    }
+
+    [[nodiscard]] int length_orientation() const override
     {
         return length_force(0) * AMREX_SPACEDIM * AMREX_SPACEDIM;
     }
 
-    int num_vel_pts_blade() const override { return num_pts_blade; }
+    [[nodiscard]] int num_vel_pts_blade() const override
+    {
+        return num_pts_blade;
+    }
 
     amrex::Real fluid_density{1.0_rt};
     amrex::Real rotational_speed{0.0_rt};
@@ -147,8 +226,11 @@ struct KynemaFMBTurbine : public ext_turb::ExternalTurbine
     int substep_counter{0};
     bool one_way_coupled{false};
 
-    std::string controller_shared_lib_path{""};
-    std::string controller_input_file{""};
+    // Load prediction for the structure (turbine root)
+    sgf_fmb::StructuralLoadHistory load_history;
+
+    std::string controller_shared_lib_path;
+    std::string controller_input_file;
 
     std::vector<float> buffer_cf;
     std::vector<float> buffer_pv;
@@ -188,6 +270,13 @@ void init_turbine_interface(
 void calculate_aerodynamic_loads(ext_turb::KynemaFMBTurbine& fi);
 
 void update_turbine_model(ext_turb::KynemaFMBTurbine& fi, bool advance);
+
+/* Record the structural loads of the step (from the last load computation)
+ *  at ``time``; with ``enabled``, predict those at time + dt_new for the
+ *  coming advance
+ */
+void predict_structural_loads(
+    ext_turb::KynemaFMBTurbine& fi, double time, double dt_new, bool enabled);
 
 void get_hub_state(ext_turb::KynemaFMBTurbine& fi);
 

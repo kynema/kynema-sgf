@@ -9,6 +9,8 @@ target_sources(
   test_physics.cpp
   test_auxiliary_fill.cpp
   test_mlmg_options.cpp
+  test_module_interface.cpp
+  test_overset_repeat.cpp
   )
 
 add_subdirectory(vs)

@@ -6,6 +6,7 @@ target_sources(${kynema_sgf_lib_name}
   incflo_regrid.cpp
   helics.cpp
   CFDSim.cpp
+  ModuleInterface.cpp
   )
 
 target_sources(${kynema_sgf_exe_name} PRIVATE main.cpp)

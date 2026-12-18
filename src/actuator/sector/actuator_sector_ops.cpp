@@ -456,7 +456,7 @@ void write_netcdf_group(
     RealList vel_rel_normal(meta.vel_rel.size());
     for (int ib = 0; ib < meta.num_blades; ++ib) {
         for (int ir = 0; ir < static_cast<int>(nr); ++ir) {
-            const int ip = ib * static_cast<int>(nr) + ir;
+            const int ip = (ib * static_cast<int>(nr)) + ir;
             section_force[ip] = meta.blade_force[ip] * meta.dr[ir];
             vel_rel_theta[ip] = meta.vel_rel[ip].x();
             vel_rel_normal[ip] = meta.vel_rel[ip].y();
@@ -756,15 +756,77 @@ void PrescribeModelMotionOp<ActuatorSector, ActSrcSector>::operator()(
     sector::prescribe_motion(data);
 }
 
+// Loads with the kinematics prescribed for the step: at t^{n+1/2} (mixed) or
+// at t^n (first, second)
 void PredictLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {
-    ComputeLoadsOp<ActuatorSector, ActSrcSector>()(data);
+    ComputeLoadsOp<ActuatorSector, ActSrcSector>::evaluate(data);
 }
 
 } // namespace kynema_sgf::actuator::ops
 
 namespace kynema_sgf::actuator::sector {
+
+void project_section_loads(
+    const ActuatorSectorData& meta, const VecList& loads, VecList& force)
+{
+    const int nr = static_cast<int>(meta.radius.size());
+    force.resize(meta.projection_basis.size());
+    int iq = 0;
+    for (int ib = 0; ib < meta.num_blades; ++ib) {
+        for (int ir = 0; ir < nr; ++ir) {
+            const int ip = (ib * nr) + ir;
+            const int ntheta = meta.theta_counts[ir];
+            for (int it = 0; it < ntheta; ++it) {
+                const auto& basis = meta.projection_basis[iq];
+                // Split the radial section force uniformly across the swept
+                // quadrature points so the integrated force remains unchanged.
+                const amrex::Real wt =
+                    meta.dr[ir] / static_cast<amrex::Real>(ntheta);
+                force[iq] = wt * ((basis.tangential * loads[ip].x()) +
+                                  (basis.normal * loads[ip].y()));
+                ++iq;
+            }
+        }
+    }
+}
+
+void set_load_kinematics(
+    ActuatorSector::DataType& data, const amrex::Real tload)
+{
+    auto& meta = data.meta();
+    meta.load_azimuth = meta.rotor_motion->azimuth(meta.rotor_index, tload);
+    meta.load_orientation = meta.body_motion->orientation(tload);
+    meta.load_omega = meta.rotor_motion->omega(meta.rotor_index, tload);
+    const auto load_translation_velocity =
+        meta.body_motion->translation_velocity(tload);
+    const auto load_angular_velocity =
+        meta.body_motion->angular_velocity(tload);
+    const auto load_hub_offset = meta.load_orientation & meta.body_offset;
+
+    meta.blade_velocity.resize(meta.radius.size() * meta.num_blades);
+    const int nr = static_cast<int>(meta.radius.size());
+    for (int ib = 0; ib < meta.num_blades; ++ib) {
+        const amrex::Real phase = ::kynema_sgf::utils::two_pi() *
+                                  static_cast<amrex::Real>(ib) /
+                                  static_cast<amrex::Real>(meta.num_blades);
+        for (int ir = 0; ir < nr; ++ir) {
+            vs::Vector e_r;
+            vs::Vector e_theta;
+            vs::Vector e_normal;
+            sector::blade_basis(
+                meta.load_azimuth + phase, meta.load_orientation, e_r, e_theta,
+                e_normal);
+            // Body rotation includes the hub offset as well as blade radius.
+            const auto frame_vel = load_angular_velocity ^
+                                   (load_hub_offset + e_r * meta.radius[ir]);
+            const auto spin_vel = e_theta * (meta.load_omega * meta.radius[ir]);
+            meta.blade_velocity[(ib * nr) + ir] =
+                load_translation_velocity + frame_vel + spin_vel;
+        }
+    }
+}
 
 void prescribe_motion(ActuatorSector::DataType& data)
 {
@@ -786,27 +848,11 @@ void prescribe_motion(ActuatorSector::DataType& data)
     meta.center = body_position + hub_offset;
     meta.omega = meta.rotor_motion->omega(meta.rotor_index, tmid);
 
-    meta.blade_velocity.resize(meta.radius.size() * meta.num_blades);
+    // Kinematics of the load evaluation: at the midpoint (mixed) or at t^n,
+    // the time of the sampled fluid velocity (first, second)
+    const bool mixed = data.info().load_accuracy == LoadAccuracy::mixed;
+    sector::set_load_kinematics(data, mixed ? tmid : t0);
     const int nr = static_cast<int>(meta.radius.size());
-    for (int ib = 0; ib < meta.num_blades; ++ib) {
-        const amrex::Real phase = ::kynema_sgf::utils::two_pi() *
-                                  static_cast<amrex::Real>(ib) /
-                                  static_cast<amrex::Real>(meta.num_blades);
-        for (int ir = 0; ir < nr; ++ir) {
-            vs::Vector e_r;
-            vs::Vector e_theta;
-            vs::Vector e_normal;
-            sector::blade_basis(
-                meta.azimuth + phase, meta.midpoint_orientation, e_r, e_theta,
-                e_normal);
-            // Body rotation includes the hub offset as well as blade radius.
-            const auto frame_vel = meta.rotor_angular_velocity ^
-                                   (hub_offset + e_r * meta.radius[ir]);
-            const auto spin_vel = e_theta * (meta.omega * meta.radius[ir]);
-            meta.blade_velocity[(ib * nr) + ir] =
-                meta.translation_velocity + frame_vel + spin_vel;
-        }
-    }
 
     int nforce = 0;
     const amrex::Real body_translation_speed =
@@ -867,6 +913,13 @@ namespace kynema_sgf::actuator::ops {
 void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     ActuatorSector::DataType& data)
 {
+    sector::set_load_kinematics(data, data.info().sample_time);
+    evaluate(data);
+}
+
+void ComputeLoadsOp<ActuatorSector, ActSrcSector>::evaluate(
+    ActuatorSector::DataType& data)
+{
     auto& meta = data.meta();
     auto& grid = data.grid();
     const int nr = static_cast<int>(meta.radius.size());
@@ -880,7 +933,8 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     // First compute blade-section loads at the midpoint sample locations. The
     // force here is per unit span [m^3/s^2] in kinematic units and is converted
     // to section force later by multiplying by dr.
-    const amrex::Real spin_sign = (meta.omega >= 0.0_rt) ? 1.0_rt : -1.0_rt;
+    const amrex::Real spin_sign =
+        (meta.load_omega >= 0.0_rt) ? 1.0_rt : -1.0_rt;
     // Rotor-averaged sampled velocity, for the swirl correction. The deviation
     // from it (the induced swirl) turns with the blades between the sample and
     // the load evaluation; the average (the freestream) stays fixed in the
@@ -902,7 +956,7 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
             vs::Vector e_theta;
             vs::Vector e_normal;
             sector::blade_basis(
-                meta.azimuth + phase, meta.midpoint_orientation, e_r, e_theta,
+                meta.load_azimuth + phase, meta.load_orientation, e_r, e_theta,
                 e_normal);
             auto u_blade = grid.vel[ip];
             if (meta.swirl_correction) {
@@ -960,6 +1014,11 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
             meta.cd[ip] = cd;
             meta.thrust += fnormal * meta.dr[ir];
             meta.torque += ftheta * meta.radius[ir] * meta.dr[ir];
+            // Integrated loads at the load evaluation, about the rotor center
+            const auto section_force = force_on_fluid * meta.dr[ir];
+            meta.integrated_force = meta.integrated_force + section_force;
+            meta.integrated_moment = meta.integrated_moment +
+                                     ((e_r * meta.radius[ir]) ^ section_force);
         }
     }
 
@@ -967,28 +1026,8 @@ void ComputeLoadsOp<ActuatorSector, ActSrcSector>::operator()(
     // points over the swept sector for this timestep. If dt is small enough,
     // theta_counts is one and the sector naturally reduces to actuator-line
     // behavior.
-    int iq = 0;
-    for (int ib = 0; ib < meta.num_blades; ++ib) {
-        for (int ir = 0; ir < nr; ++ir) {
-            const int ip = (ib * nr) + ir;
-            const int ntheta = meta.theta_counts[ir];
-            for (int it = 0; it < ntheta; ++it) {
-                const auto& basis = meta.projection_basis[iq];
-                // Split the radial section force uniformly across the swept
-                // quadrature points so the integrated force remains unchanged.
-                const amrex::Real wt =
-                    meta.dr[ir] / static_cast<amrex::Real>(ntheta);
-                grid.force[iq] =
-                    wt * ((basis.tangential * force_theta_normal[ip].x()) +
-                          (basis.normal * force_theta_normal[ip].y()));
-                meta.integrated_force = meta.integrated_force + grid.force[iq];
-                meta.integrated_moment =
-                    meta.integrated_moment +
-                    ((basis.radial * meta.radius[ir]) ^ grid.force[iq]);
-                ++iq;
-            }
-        }
-    }
+    meta.section_load = force_theta_normal;
+    sector::project_section_loads(meta, meta.section_load, grid.force);
 }
 
 void ProcessOutputsOp<ActuatorSector, ActSrcSector>::read_io_options(
@@ -1032,8 +1071,19 @@ void ActSrcOp<ActuatorSector, ActSrcSector>::copy_to_device()
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.pos.begin(), grid.pos.end(),
         m_pos.begin());
+    // Extrapolate the blade-section loads in the blade frame (the swept
+    // points of successive steps are at other azimuths), then project them
+    const auto& meta = m_data.meta();
+    const auto& loads =
+        *fluid_force(m_data, m_loads, meta.section_load, m_fluid_load);
+    const VecList* force = &grid.force;
+    if ((m_data.info().load_accuracy == LoadAccuracy::second) &&
+        !loads.empty() && (meta.projection_basis.size() == grid.pos.size())) {
+        sector::project_section_loads(meta, loads, m_fluid_force);
+        force = &m_fluid_force;
+    }
     amrex::Gpu::copy(
-        amrex::Gpu::hostToDevice, grid.force.begin(), grid.force.end(),
+        amrex::Gpu::hostToDevice, force->begin(), force->end(),
         m_force.begin());
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.epsilon.begin(), grid.epsilon.end(),
