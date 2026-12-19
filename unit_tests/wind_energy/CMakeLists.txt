@@ -18,5 +18,6 @@ if (KYNEMA_SGF_ENABLE_NETCDF)
     test_abl_init_ncf.cpp
     test_abl_stats_meso_ncf.cpp
     test_abl_meso_forcing_ncf.cpp
+    test_abl_stats_init_ncf.cpp
     )
 endif()
