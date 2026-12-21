@@ -265,14 +265,19 @@ void KOmegaSST<Transport>::update_turbulent_viscosity(
                        Menter's (1993) AIAA paper */
                     diss_arrs[nbx](i, j, k) = 0.0_rt;
 
-                    sdr_src_arrs[nbx](i, j, k) = production_omega;
+                    // Split cross-diffusion by sign: a positive value is a
+                    // source and is treated explicitly; a negative value is a
+                    // sink and is linearized implicitly with |CD|/omega.
+                    sdr_src_arrs[nbx](i, j, k) =
+                        production_omega +
+                        amrex::max<amrex::Real>(cross_diffusion, 0.0_rt);
 
                     sdr_diss_arrs[nbx](i, j, k) = 0.0_rt;
 
                     sdr_lhs_arrs[nbx](i, j, k) =
                         ((2.0_rt * rho_arrs[nbx](i, j, k) * beta *
                           sdr_arrs[nbx](i, j, k)) +
-                         (std::abs(cross_diffusion) /
+                         (amrex::max<amrex::Real>(-cross_diffusion, 0.0_rt) /
                           (sdr_arrs[nbx](i, j, k) +
                            (std::numeric_limits<amrex::Real>::epsilon() *
                             1.0e1_rt)))) *

@@ -69,7 +69,8 @@ struct PostSolveOp<TKE>
     }
 
     PDEFields& m_fields;
-    amrex::Real m_clip_value{std::numeric_limits<float>::epsilon()};
+    // Matches kynema-ugf tkeMinValue_ (1.0e-8); keep in sync
+    amrex::Real m_clip_value{1.0e-8_rt};
 };
 
 template <typename Scheme>

@@ -41,7 +41,8 @@ struct PostSolveOp<SDR>
     }
 
     PDEFields& m_fields;
-    amrex::Real clip_value{std::numeric_limits<float>::epsilon()};
+    // Matches kynema-ugf sdrMinValue_ (1.0e-8); keep in sync
+    amrex::Real clip_value{1.0e-8_rt};
 };
 
 template <typename Scheme>
