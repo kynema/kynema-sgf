@@ -9,7 +9,43 @@
 
 #include <memory>
 #include <numeric>
+#include <string>
+
+#include "AMReX_GpuLaunch.H"
+
 namespace kynema_sgf {
+
+namespace {
+
+/* Clip turbulence fields that were overwritten by a TIOGA interpolation.
+ *
+ * Interpolated fringe values bypass the post-solve clip, and the next solve
+ * divides by them. Apply the same floors as kynema-ugf:
+ *   sdr: max(sdr, 1e-8); tke: negative values set to 1e-8.
+ */
+void clip_overset_turbulence(Field& fld, const std::string& name)
+{
+    if (name != "sdr" && name != "tke") return;
+    const bool is_sdr = (name == "sdr");
+    const amrex::Real floor_val = 1.0e-8_rt;
+    const int nlevels = fld.repo().num_active_levels();
+    for (int lev = 0; lev < nlevels; ++lev) {
+        const auto& arrs = fld(lev).arrays();
+        amrex::ParallelFor(
+            fld(lev), amrex::IntVect(0), 1,
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k, int n) {
+                auto& v = arrs[nbx](i, j, k, n);
+                if (is_sdr) {
+                    v = amrex::max<amrex::Real>(v, floor_val);
+                } else {
+                    v = (v < 0.0_rt) ? floor_val : v;
+                }
+            });
+    }
+    amrex::Gpu::streamSynchronize();
+}
+
+} // namespace
 
 AMROversetInfo::AMROversetInfo(const int nglobal, const int nlocal)
     : level(nglobal)
@@ -262,6 +298,7 @@ void TiogaInterface::update_solution()
             for (int lev = 0; lev < nlevels; ++lev) {
                 htod_memcpy(fld(lev), (*m_qcell_host)(lev), icomp, 0, ncomp);
             }
+            clip_overset_turbulence(fld, cvar);
             fld.fillpatch(time_fillpatch);
             icomp += ncomp;
         }
@@ -278,6 +315,7 @@ void TiogaInterface::update_solution()
             for (int lev = 0; lev < nlevels; ++lev) {
                 htod_memcpy(fld(lev), (*m_qnode_host)(lev), icomp, 0, ncomp);
             }
+            clip_overset_turbulence(fld, cvar);
             fld.fillpatch(time_fillpatch);
             icomp += ncomp;
         }
