@@ -4,6 +4,7 @@
 #include "src/equation_systems/SchemeTraits.H"
 #include "src/equation_systems/vof/vof.H"
 #include "src/equation_systems/vof/vof_ops.H"
+#include "src/utilities/tagging/CartBoxRefinement.H"
 #include "AMReX_REAL.H"
 
 using namespace amrex::literals;
@@ -48,8 +49,7 @@ void init_blanked_plane(kynema_sgf::Field& vof, kynema_sgf::IntField& blanking)
     vof.fillpatch(0.0_rt);
 }
 
-void init_diagonal_case(
-    kynema_sgf::Field& vof, kynema_sgf::IntField& blanking)
+void init_diagonal_case(kynema_sgf::Field& vof, kynema_sgf::IntField& blanking)
 {
     run_algorithm(vof, [&](const int lev, const amrex::MFIter& mfi) {
         const auto& bx = mfi.validbox();
@@ -57,14 +57,12 @@ void init_diagonal_case(
         const auto& blank_arr = blanking(lev).array(mfi);
         amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
             const bool is_center = (i == 4) && (j == 4);
-            const bool is_cardinal =
-                ((i == 4) && (j == 3 || j == 5)) ||
-                ((j == 4) && (i == 3 || i == 5));
-            const bool is_diagonal =
-                (i == 3 || i == 5) && (j == 3 || j == 5);
+            const bool is_cardinal = ((i == 4) && (j == 3 || j == 5)) ||
+                                     ((j == 4) && (i == 3 || i == 5));
+            const bool is_diagonal = (i == 3 || i == 5) && (j == 3 || j == 5);
             blank_arr(i, j, k) = (is_center || is_cardinal) ? 1 : 0;
-            vof_arr(i, j, k) = is_diagonal ? (0.1_rt * i + 0.01_rt * j)
-                                          : 0.0_rt;
+            vof_arr(i, j, k) =
+                is_diagonal ? (0.1_rt * i + 0.01_rt * j) : 0.0_rt;
         });
     });
     vof.fillpatch(0.0_rt);
@@ -128,10 +126,9 @@ void get_error_diagonal_case(
         const auto& vof_arr = vof(lev).const_array(mfi);
         amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
             const bool is_center = (i == 4) && (j == 4);
-            const bool is_diagonal =
-                (i == 3 || i == 5) && (j == 3 || j == 5);
+            const bool is_diagonal = (i == 3 || i == 5) && (j == 3 || j == 5);
             const amrex::Real expected =
-                is_center   ? (0.1_rt * 4.0_rt + 0.01_rt * 4.0_rt)
+                is_center     ? (0.1_rt * 4.0_rt + 0.01_rt * 4.0_rt)
                 : is_diagonal ? (0.1_rt * i + 0.01_rt * j)
                               : 0.0_rt;
             err_arr(i, j, k) =
@@ -151,11 +148,10 @@ void get_error_boundary_source_case(
         const auto& vof_arr = vof(lev).const_array(mfi);
         amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
             const amrex::Real expected =
-                ((i == 1) && (j == 4)) ? 0.5_rt
-                                       : (((i == 0) || (i == 7)) ? 1.0_rt
-                                                                  : 0.2_rt);
-            err_arr(i, j, k) =
-                amrex::Math::abs(vof_arr(i, j, k) - expected);
+                ((i == 1) && (j == 4))
+                    ? 0.5_rt
+                    : (((i == 0) || (i == 7)) ? 1.0_rt : 0.2_rt);
+            err_arr(i, j, k) = amrex::Math::abs(vof_arr(i, j, k) - expected);
         });
     });
 }
@@ -207,6 +203,66 @@ protected:
                 kynema_sgf::pde::VOF::pde_name() + "-" +
                 kynema_sgf::fvm::Godunov::scheme_name())
             .fields();
+    }
+};
+
+//! Two levels, refined in a box given by its corners; the terrain is x > 4
+class VOFTerrainFillAMRTest : public VOFTerrainFillTest
+{
+protected:
+    void setup_sim_two_levels(const std::string& refine_box)
+    {
+        populate_parameters();
+        {
+            amrex::ParmParse pp("amr");
+            pp.add("max_level", 1);
+            pp.add("max_grid_size", 4);
+            pp.add("blocking_factor", 2);
+            pp.add("n_error_buf", 0);
+        }
+        std::stringstream ss;
+        ss << "1 // Number of levels" << '\n';
+        ss << "1 // Number of boxes at this level" << '\n';
+        ss << refine_box << '\n';
+
+        create_mesh_instance<RefineMesh>();
+        std::unique_ptr<kynema_sgf::CartBoxRefinement> box_refine(
+            new kynema_sgf::CartBoxRefinement(sim()));
+        box_refine->read_inputs(mesh(), ss);
+        mesh<RefineMesh>()->refine_criteria_vec().push_back(
+            std::move(box_refine));
+
+        setup_sim();
+    }
+
+    //! Terrain where x > 4 (ghost cells included); fluid vof differs by level
+    void init_two_level_terrain(
+        const amrex::Real vof_fine, const amrex::Real vof_coarse)
+    {
+        auto& repo = sim().repo();
+        auto& vof = repo.get_field("vof");
+        auto& blanking = repo.get_int_field("terrain_blank");
+        for (int lev = 0; lev <= mesh().finestLevel(); ++lev) {
+            const auto problo = mesh().Geom(lev).ProbLoArray();
+            const auto dx = mesh().Geom(lev).CellSizeArray();
+            const amrex::Real fluid_val = (lev == 1) ? vof_fine : vof_coarse;
+            const auto blank_arrs = blanking(lev).arrays();
+            amrex::ParallelFor(
+                blanking(lev), blanking(lev).nGrowVect(),
+                [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                    blank_arrs[nbx](i, j, k) =
+                        (problo[0] + (i + 0.5_rt) * dx[0]) > 4.0_rt ? 1 : 0;
+                });
+            const auto vof_arrs = vof(lev).arrays();
+            amrex::ParallelFor(
+                vof(lev), [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                    vof_arrs[nbx](i, j, k) =
+                        (problo[0] + (i + 0.5_rt) * dx[0]) > 4.0_rt ? 0.0_rt
+                                                                    : fluid_val;
+                });
+        }
+        amrex::Gpu::streamSynchronize();
+        vof.fillpatch(0.0_rt);
     }
 };
 
@@ -323,6 +379,121 @@ TEST_F(VOFTerrainFillTest, fully_blanked_domain)
 
     EXPECT_NEAR(vof(0).max(0), vof_init, tol);
     EXPECT_NEAR(vof(0).min(0), vof_init, tol);
+}
+
+//! Covered coarse terrain takes the average of the fine level; covered coarse
+//! fluid and uncovered coarse cells keep coarse-level values
+TEST_F(VOFTerrainFillAMRTest, covered_coarse_terrain_averaged_down)
+{
+    // Fine level covers y < 4, both fluid and terrain
+    setup_sim_two_levels("0.0 0.0 0.0 8.0 3.9 8.0");
+    ASSERT_EQ(mesh().finestLevel(), 1);
+    constexpr amrex::Real vof_fine = 0.6_rt;
+    constexpr amrex::Real vof_coarse = 0.1_rt;
+    init_two_level_terrain(vof_fine, vof_coarse);
+
+    kynema_sgf::pde::PostSolveOp<kynema_sgf::pde::VOF> post_solve(
+        sim(), vof_fields());
+    post_solve.extrapolate_vof_into_terrain();
+
+    auto& vof = sim().repo().get_field("vof");
+    // Fine level: fluid and filled terrain hold the fine value
+    EXPECT_NEAR(vof(1).min(0), vof_fine, tol);
+    EXPECT_NEAR(vof(1).max(0), vof_fine, tol);
+
+    const auto problo = mesh().Geom(0).ProbLoArray();
+    const auto dx = mesh().Geom(0).CellSizeArray();
+    const auto vof_arrs = vof(0).const_arrays();
+    // 1 = covered by the fine level
+    const auto covered_mask = amrex::makeFineMask(
+        mesh().boxArray(0), mesh().DistributionMap(0), mesh().boxArray(1),
+        mesh().refRatio(0), 0, 1);
+    const auto cov_arrs = covered_mask.const_arrays();
+    int nbad = amrex::ParReduce(
+        amrex::TypeList<amrex::ReduceOpSum>{}, amrex::TypeList<int>{}, vof(0),
+        amrex::IntVect(0),
+        [=] AMREX_GPU_DEVICE(
+            int nbx, int i, int j, int k) -> amrex::GpuTuple<int> {
+            const bool terrain = (problo[0] + (i + 0.5_rt) * dx[0]) > 4.0_rt;
+            const bool covered = cov_arrs[nbx](i, j, k) == 1;
+            const amrex::Real expected =
+                (terrain && covered) ? vof_fine : vof_coarse;
+            const bool bad =
+                amrex::Math::abs(vof_arrs[nbx](i, j, k) - expected) > tol;
+            return {bad ? 1 : 0};
+        });
+    amrex::ParallelDescriptor::ReduceIntSum(nbad);
+    EXPECT_EQ(nbad, 0);
+}
+
+//! Fluid cells beneath a (nearly) full cell donate 1 and fluid cells above
+//! a (nearly) empty cell donate 0, so only the free surface value spreads
+TEST_F(VOFTerrainFillTest, submerged_and_gas_donors_clipped)
+{
+    setup_sim();
+
+    auto& repo = sim().repo();
+    auto& vof = repo.get_field("vof");
+    auto& blanking = repo.get_int_field("terrain_blank");
+    constexpr amrex::Real vof_interface = 0.4_rt;
+    constexpr amrex::Real vof_deficit = 0.97_rt;
+    constexpr amrex::Real vof_wisp = 0.005_rt;
+    constexpr amrex::Real vof_terrain = 0.25_rt;
+    constexpr int k_interface = 3;
+    constexpr int k_wisp = 5;
+
+    // Liquid below k = 3 with a submerged deficit cell, interface cell at
+    // k = 3, gas above with a wisp of liquid at k = 5
+    run_algorithm(vof, [&](const int lev, const amrex::MFIter& mfi) {
+        const auto& bx = mfi.validbox();
+        const auto& vof_arr = vof(lev).array(mfi);
+        const auto& blank_arr = blanking(lev).array(mfi);
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+            const bool in_terrain =
+                (i >= 2) && (i <= 5) && (j >= 2) && (j <= 5);
+            blank_arr(i, j, k) = in_terrain ? 1 : 0;
+            amrex::Real v = (k < k_interface)    ? 1.0_rt
+                            : (k == k_interface) ? vof_interface
+                            : (k == k_wisp)      ? vof_wisp
+                                                 : 0.0_rt;
+            if (i == 1 && j == 3 && k == 1) {
+                v = vof_deficit;
+            }
+            vof_arr(i, j, k) = in_terrain ? vof_terrain : v;
+        });
+    });
+    vof.fillpatch(0.0_rt);
+    blanking(0).FillBoundary(mesh().Geom(0).periodicity());
+
+    kynema_sgf::pde::PostSolveOp<kynema_sgf::pde::VOF> post_solve(
+        sim(), vof_fields());
+    post_solve.extrapolate_vof_into_terrain();
+
+    // The mesh is periodic: the top layer sees the bottom (liquid) layer
+    // above it and the bottom layer sees the top (gas) layer below it, so
+    // both are left out of the check
+    const int k_top = mesh().Geom(0).Domain().bigEnd(2);
+    auto error_ptr = repo.create_scratch_field(1, 0);
+    auto& error_fld = *error_ptr;
+    run_algorithm(vof, [&](const int lev, const amrex::MFIter& mfi) {
+        const auto& bx = mfi.validbox();
+        const auto& err_arr = error_fld(lev).array(mfi);
+        const auto& vof_arr = vof(lev).const_array(mfi);
+        const auto& blank_arr = blanking(lev).const_array(mfi);
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+            // Submerged layers are filled with 1 (the deficit cell donates
+            // 1), the interface layer keeps its value, the wisp is dropped
+            const amrex::Real expected = (k < k_interface)    ? 1.0_rt
+                                         : (k == k_interface) ? vof_interface
+                                                              : 0.0_rt;
+            err_arr(i, j, k) =
+                (blank_arr(i, j, k) == 1 && k != k_top && k != 0)
+                    ? amrex::Math::abs(vof_arr(i, j, k) - expected)
+                    : 0.0_rt;
+        });
+    });
+
+    EXPECT_NEAR(error_fld(0).max(0), 0.0_rt, tol);
 }
 
 } // namespace kynema_sgf_tests

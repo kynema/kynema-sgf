@@ -51,16 +51,26 @@ surrounding flow, which would otherwise lead to spurious density gradients and f
 terrain surface.
 
 The extrapolation is performed after the vof solve and before the density is computed from vof:
-- Blanked cells with at least one lateral neighbor (in x or y) that is not blanked take the average
-   vof of those unblanked neighbors. Valid cells on the x or y domain boundary may be used as
-   sources, but ghost cells outside the domain are excluded.
-- Blanked cells that have no non-blanked lateral neighbors take the average of the laterally
-  neighboring blanked cells that have already been assigned a value. This is repeated in sweeps,
-  so values propagate one layer deeper into the terrain per sweep until every reachable blanked
-  cell has been assigned.
-- Only lateral (x and y) neighbors are used, so each horizontal plane of cells is filled
-  independently of the planes above and below it.
+
+- Blanked cells with at least two lateral neighbors (in x and y, including diagonals) that are
+  not blanked take the average vof of those unblanked neighbors. Valid cells on the x or y domain
+  boundary may be used as sources, but ghost cells outside the domain are excluded.
+- Blanked cells without such neighbors take the average of the laterally neighboring blanked
+  cells that have already been assigned a value. This is repeated in sweeps, so values propagate
+  one layer deeper into the terrain per sweep until every reachable blanked cell has been
+  assigned.
+- Only lateral neighbors are used, so each horizontal plane of cells is filled independently of
+  the planes above and below it.
 - Blanked cells that are not reachable from any non-blanked cell keep their existing vof value.
+- The value an unblanked cell contributes is clipped using its unblanked neighbors directly above
+  and below it. A cell beneath a cell with vof of at least 0.99 is treated as submerged and
+  contributes 1; otherwise, a cell above a cell with vof below 0.01 is treated as above the free
+  surface and contributes 0. Only cells at the free surface contribute their own vof, so small
+  departures from 0 or 1 away from the free surface are not spread into the terrain.
+- With mesh refinement, each level is filled using only its own cells that are not covered by a
+  finer level. The levels are processed from the finest to the coarsest; before a level is
+  filled, its blanked cells that are covered by the next finer level are set to the average of
+  the finer-level vof.
 
 This step is a no-op when no ``terrain_blank`` field exists, and it does not modify the vof values
 of non-blanked cells.

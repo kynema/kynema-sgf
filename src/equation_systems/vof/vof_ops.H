@@ -67,133 +67,203 @@ struct PostSolveOp<VOF>
     PostSolveOp(CFDSim& sim, PDEFields& fields) : m_sim(sim), m_fields(fields)
     {}
 
-    /** Extrapolate vof laterally into terrain-blanked cells
+    /** Average the fine level down into the covered terrain cells of lev
      *
-     *  Blanked cells that border unblanked cells in x or y take the average vof
-     *  of those unblanked neighbors. Blanked cells surrounded by blanked cells
-     *  take the average of their laterally neighboring cells that have already
-     *  been assigned, propagating the values inward one layer per sweep.
+     *  Only covered cells that are blanked are replaced; covered fluid cells
+     *  keep the values they get from the averaged-down fine-level fluxes.
      */
-    void extrapolate_vof_into_terrain()
+    void average_down_covered_terrain(const int lev)
+    {
+        auto& repo = m_sim.repo();
+        const auto& blanking = repo.get_int_field("terrain_blank");
+        auto& vof = m_fields.field;
+        const auto& ba = m_sim.mesh().boxArray(lev);
+        const auto& dm = m_sim.mesh().DistributionMap(lev);
+
+        amrex::MultiFab avg(ba, dm, 1, 0);
+        amrex::MultiFab::Copy(avg, vof(lev), 0, 0, 1, 0);
+        amrex::average_down(
+            vof(lev + 1), avg, 0, 1, m_sim.mesh().refRatio(lev));
+        // 1 = covered by the finer level
+        const auto covered = amrex::makeFineMask(
+            ba, dm, m_sim.mesh().boxArray(lev + 1), m_sim.mesh().refRatio(lev),
+            0, 1);
+
+        const auto blank_arrs = blanking(lev).const_arrays();
+        const auto cov_arrs = covered.const_arrays();
+        const auto avg_arrs = avg.const_arrays();
+        const auto vof_arrs = vof(lev).arrays();
+        amrex::ParallelFor(
+            vof(lev), amrex::IntVect(0),
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                if (cov_arrs[nbx](i, j, k) == 1 &&
+                    blank_arrs[nbx](i, j, k) == 1) {
+                    vof_arrs[nbx](i, j, k) = avg_arrs[nbx](i, j, k);
+                }
+            });
+        amrex::Gpu::streamSynchronize();
+    }
+
+    /** Lateral fill of the uncovered blanked cells of one level
+     *
+     *  Blanked cells that border unblanked cells (including diagonally, within
+     *  the k-plane) take the average vof of those neighbors; the fill then
+     *  propagates inward one layer per sweep. Only uncovered cells of this
+     *  level are sources or targets; no coarser- or finer-level data is used.
+     *
+     *  The value donated by an unblanked cell is clipped using its unblanked
+     *  neighbors directly above and below: a cell beneath a (nearly) full
+     *  cell is submerged and donates 1; otherwise, a cell above a (nearly)
+     *  empty cell is above the free surface and donates 0. Only cells at the
+     *  free surface donate their own value, so small departures from 0 or 1
+     *  away from the surface are not spread into the terrain.
+     */
+    void fill_level(const int lev, kynema_sgf::ScratchField& scratch)
     {
         auto& repo = m_sim.repo();
         const auto& blanking = repo.get_int_field("terrain_blank");
         auto& vof = m_fields.field;
         const int nlevels = repo.num_active_levels();
-
         constexpr amrex::Real vof_tiny = 1.0e-8_rt;
+        constexpr amrex::Real clip_tol = 1.0e-2_rt;
+
+        auto& buf = scratch(lev);
+        const auto periodicity = m_sim.mesh().Geom(lev).periodicity();
+        const auto ngrow = buf.nGrowVect();
+        const auto domain = m_sim.mesh().Geom(lev).Domain();
+        amrex::iMultiFab level_mask;
+        if (lev < nlevels - 1) {
+            level_mask = amrex::makeFineMask(
+                m_sim.mesh().boxArray(lev), m_sim.mesh().DistributionMap(lev),
+                m_sim.mesh().boxArray(lev + 1), m_sim.mesh().refRatio(lev), 1,
+                0);
+        } else {
+            level_mask.define(
+                m_sim.mesh().boxArray(lev), m_sim.mesh().DistributionMap(lev),
+                1, 0, amrex::MFInfo());
+            level_mask.setVal(1);
+        }
+        buf.setVal(-1.0_rt);
+
+        const auto blank_arrs = blanking(lev).const_arrays();
+        const auto mask_arrs = level_mask.const_arrays();
+        {
+            const auto buf_arrs = buf.arrays();
+            const auto vof_arrs = vof(lev).const_arrays();
+            amrex::ParallelFor(
+                buf, amrex::IntVect(0),
+                [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                    if (mask_arrs[nbx](i, j, k) == 1 &&
+                        domain.contains(i, j, k) &&
+                        blank_arrs[nbx](i, j, k) == 0) {
+                        amrex::Real val = vof_arrs[nbx](i, j, k);
+                        if (blank_arrs[nbx](i, j, k + 1) == 0 &&
+                            vof_arrs[nbx](i, j, k + 1) >= 1.0_rt - clip_tol) {
+                            val = 1.0_rt;
+                        } else if (
+                            blank_arrs[nbx](i, j, k - 1) == 0 &&
+                            vof_arrs[nbx](i, j, k - 1) < clip_tol) {
+                            val = 0.0_rt;
+                        }
+                        buf_arrs[nbx](i, j, k, 0) = val;
+                    }
+                });
+            amrex::Gpu::streamSynchronize();
+        }
+        buf.FillBoundary(0, 1, ngrow, periodicity);
+
+        int src = 0;
+        while (true) {
+            const int dst = 1 - src;
+            const auto buf_arrs = buf.arrays();
+            auto nfilled = amrex::ParReduce(
+                amrex::TypeList<amrex::ReduceOpSum>{},
+                amrex::TypeList<amrex::Long>{}, buf, amrex::IntVect(0),
+                [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k)
+                    -> amrex::GpuTuple<amrex::Long> {
+                    const auto& bf = buf_arrs[nbx];
+                    const amrex::Real cur = bf(i, j, k, src);
+                    if (cur >= 0.0_rt) {
+                        bf(i, j, k, dst) = cur;
+                        return {0};
+                    }
+                    amrex::Real sum = 0.0_rt;
+                    int cnt = 0;
+                    for (int ni = -1; ni <= 1; ++ni) {
+                        for (int nj = -1; nj <= 1; ++nj) {
+                            const int ii = i + ni;
+                            const int jj = j + nj;
+                            if (!domain.contains(ii, jj, k)) {
+                                continue;
+                            }
+                            const amrex::Real nval = bf(ii, jj, k, src);
+                            if (nval >= 0.0_rt && !(ni == 0 && nj == 0)) {
+                                sum += nval;
+                                ++cnt;
+                            }
+                        }
+                    }
+                    if (cnt > 1) {
+                        bf(i, j, k, dst) = sum / static_cast<amrex::Real>(cnt);
+                        // Snap to VOF bounds
+                        if (bf(i, j, k, dst) < vof_tiny) {
+                            bf(i, j, k, dst) = 0.0_rt;
+                        } else if (bf(i, j, k, dst) > 1.0_rt - vof_tiny) {
+                            bf(i, j, k, dst) = 1.0_rt;
+                        }
+                        return {1};
+                    }
+                    bf(i, j, k, dst) = -1.0_rt;
+                    return {0};
+                });
+            amrex::ParallelDescriptor::ReduceLongSum(nfilled);
+            buf.FillBoundary(dst, 1, ngrow, periodicity);
+            src = dst;
+            // No cell was assigned during this sweep; nothing left to do
+            if (nfilled == 0) {
+                break;
+            }
+        }
+
+        const auto buf_arrs = buf.const_arrays();
+        const auto vof_arrs = vof(lev).arrays();
+        amrex::ParallelFor(
+            vof(lev), amrex::IntVect(0),
+            [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                const amrex::Real val = buf_arrs[nbx](i, j, k, src);
+                if (mask_arrs[nbx](i, j, k) == 1 &&
+                    blank_arrs[nbx](i, j, k) == 1 && val >= 0.0_rt) {
+                    vof_arrs[nbx](i, j, k) = val;
+                }
+            });
+        amrex::Gpu::streamSynchronize();
+    }
+
+    /** Extrapolate vof laterally into terrain-blanked cells
+     *
+     *  Levels are processed from finest to coarsest. On each level, the
+     *  uncovered blanked cells are filled laterally from that level's
+     *  uncovered unblanked cells. Before a coarser level is filled, its
+     *  covered blanked cells are set to the average of the (already filled)
+     *  finer level, so terrain values on coarse levels are consistent with
+     *  the finer levels above them.
+     */
+    void extrapolate_vof_into_terrain()
+    {
+        auto& repo = m_sim.repo();
+        auto& vof = m_fields.field;
+        const int nlevels = repo.num_active_levels();
 
         // Two components used to ping-pong between sweeps so that values
         // assigned during a sweep are not used as sources within that sweep.
         // A negative value flags a cell that has not been assigned yet.
         auto scratch = repo.create_scratch_field(2, 1);
 
-        for (int lev = 0; lev < nlevels; ++lev) {
-            auto& buf = (*scratch)(lev);
-            const auto periodicity = m_sim.mesh().Geom(lev).periodicity();
-            const auto ngrow = buf.nGrowVect();
-            const auto domain = m_sim.mesh().Geom(lev).Domain();
-            amrex::iMultiFab level_mask;
+        for (int lev = nlevels - 1; lev >= 0; --lev) {
             if (lev < nlevels - 1) {
-                level_mask = amrex::makeFineMask(
-                    m_sim.mesh().boxArray(lev),
-                    m_sim.mesh().DistributionMap(lev),
-                    m_sim.mesh().boxArray(lev + 1),
-                    m_sim.mesh().refRatio(lev), 1, 0);
-            } else {
-                level_mask.define(
-                    m_sim.mesh().boxArray(lev),
-                    m_sim.mesh().DistributionMap(lev), 1, 0,
-                    amrex::MFInfo());
-                level_mask.setVal(1);
+                average_down_covered_terrain(lev);
             }
-            buf.setVal(-1.0_rt);
-
-            const auto blank_arrs = blanking(lev).const_arrays();
-            const auto mask_arrs = level_mask.const_arrays();
-            {
-                const auto buf_arrs = buf.arrays();
-                const auto vof_arrs = vof(lev).const_arrays();
-                amrex::ParallelFor(
-                    buf, amrex::IntVect(0),
-                    [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
-                        if (mask_arrs[nbx](i, j, k) == 1 &&
-                            domain.contains(i, j, k) &&
-                            blank_arrs[nbx](i, j, k) == 0) {
-                            buf_arrs[nbx](i, j, k, 0) = vof_arrs[nbx](i, j, k);
-                        }
-                    });
-                amrex::Gpu::streamSynchronize();
-            }
-            buf.FillBoundary(0, 1, ngrow, periodicity);
-
-            int src = 0;
-            while (true) {
-                const int dst = 1 - src;
-                const auto buf_arrs = buf.arrays();
-                auto nfilled = amrex::ParReduce(
-                    amrex::TypeList<amrex::ReduceOpSum>{},
-                    amrex::TypeList<amrex::Long>{}, buf, amrex::IntVect(0),
-                    [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k)
-                        -> amrex::GpuTuple<amrex::Long> {
-                        const auto& bf = buf_arrs[nbx];
-                        const amrex::Real cur = bf(i, j, k, src);
-                        if (cur >= 0.0_rt) {
-                            bf(i, j, k, dst) = cur;
-                            return {0};
-                        }
-                        amrex::Real sum = 0.0_rt;
-                        int cnt = 0;
-                        for (int ni = -1; ni <= 1; ++ni) {
-                            for (int nj = -1; nj <= 1; ++nj) {
-                                const int ii = i + ni;
-                                const int jj = j + nj;
-                                if (!domain.contains(ii, jj, k)) {
-                                    continue;
-                                }
-                                const amrex::Real nval = bf(ii, jj, k, src);
-                                if (nval >= 0.0_rt && !(ni == 0 && nj == 0)) {
-                                    sum += nval;
-                                    ++cnt;
-                                }
-                            }
-                        }
-                        if (cnt > 1) {
-                            bf(i, j, k, dst) =
-                                sum / static_cast<amrex::Real>(cnt);
-                            // Snap to VOF bounds
-                            if (bf(i, j, k, dst) < vof_tiny) {
-                                bf(i, j, k, dst) = 0.0_rt;
-                            } else if (bf(i, j, k, dst) > 1.0_rt - vof_tiny) {
-                                bf(i, j, k, dst) = 1.0_rt;
-                            }
-                            return {1};
-                        }
-                        bf(i, j, k, dst) = -1.0_rt;
-                        return {0};
-                    });
-                amrex::ParallelDescriptor::ReduceLongSum(nfilled);
-                buf.FillBoundary(dst, 1, ngrow, periodicity);
-                src = dst;
-                // No cell was assigned during this sweep; nothing left to do
-                if (nfilled == 0) {
-                    break;
-                }
-            }
-
-            const auto buf_arrs = buf.const_arrays();
-            const auto vof_arrs = vof(lev).arrays();
-            amrex::ParallelFor(
-                vof(lev), amrex::IntVect(0),
-                [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
-                    const amrex::Real val = buf_arrs[nbx](i, j, k, src);
-                    if (mask_arrs[nbx](i, j, k) == 1 &&
-                        blank_arrs[nbx](i, j, k) == 1 &&
-                        val >= 0.0_rt) {
-                        vof_arrs[nbx](i, j, k) = val;
-                    }
-                });
-            amrex::Gpu::streamSynchronize();
+            fill_level(lev, *scratch);
         }
 
         vof.fillpatch(m_sim.time().new_time());
