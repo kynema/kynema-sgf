@@ -27,8 +27,8 @@ DragTempForcing::DragTempForcing(const CFDSim& sim)
     pp_abl.query("kappa", m_kappa);
     pp_abl.query("mo_gamma_m", m_gamma_m);
     pp_abl.query("mo_beta_m", m_beta_m);
-    pp_abl.query("mo_gamma_m", m_gamma_h);
-    pp_abl.query("mo_beta_m", m_beta_h);
+    pp_abl.query("mo_gamma_h", m_gamma_h);
+    pp_abl.query("mo_beta_h", m_beta_h);
 
     amrex::ParmParse pp_incflo("incflo");
     pp_incflo.queryarr("gravity", m_gravity);
