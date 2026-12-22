@@ -654,18 +654,27 @@ std::vector<int> build_aero(
 
 void build_controller(
     kynema_fmb::interfaces::TurbineInterfaceBuilder& builder,
-    const std::string controller_shared_lib_path,
-    const std::string controller_input_file,
-    const std::string turbine_label)
+    const ::ext_turb::KynemaFMBTurbine& fi)
 {
     const auto controller_function_name = std::string{"DISCON"};
-    const auto controller_output_file = "controller_" + turbine_label;
+    const auto controller_output_file = "controller_" + fi.tlabel;
 
-    auto controller_builder = builder.Controller()
-                                  .SetLibraryPath(controller_shared_lib_path)
-                                  .SetFunctionName(controller_function_name)
-                                  .SetInputFilePath(controller_input_file)
-                                  .SetOutputFilePath(controller_output_file);
+    // Kynema-FMB creates the controller only when it is enabled explicitly,
+    // and applies its pitch and torque commands only when those are enabled.
+    // The controller is called once per Kynema-FMB step, and its yaw command
+    // starts from the yaw angle given here (yaw control stays off, so the
+    // nacelle keeps the initial yaw).
+    builder.Controller()
+        .EnableController()
+        .EnablePitchControl()
+        .EnableTorqueControl()
+        .SetTimeStep(fi.dt_ext)
+        .SetNumberOfBlades(static_cast<size_t>(fi.num_blades))
+        .SetYawAngle(fi.yaw)
+        .SetLibraryPath(fi.controller_shared_lib_path)
+        .SetFunctionName(controller_function_name)
+        .SetInputFilePath(fi.controller_input_file)
+        .SetOutputFilePath(controller_output_file);
 }
 
 void calculate_aerodynamic_loads(::ext_turb::KynemaFMBTurbine& fi)
@@ -764,9 +773,7 @@ void init_turbine_interface(
     }
 
     if (fi.controller_input_file.size() > 0) {
-        sgf_fmb::build_controller(
-            builder, fi.controller_shared_lib_path, fi.controller_input_file,
-            fi.tlabel);
+        sgf_fmb::build_controller(builder, fi);
         // Should this enable controller checkpoint reading if it is a restart?
         // TODO? No Kynema-FMB examples to reference for this
     }
