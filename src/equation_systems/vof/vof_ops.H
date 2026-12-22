@@ -4,7 +4,9 @@
 #include "src/equation_systems/vof/vof.H"
 #include "src/physics/multiphase/MultiPhase.H"
 #include "AMReX_MultiFabUtil.H"
-#include "AMReX_ParReduce.H"
+#include "AMReX_Reduce.H"
+#include "AMReX_GpuAtomic.H"
+#include "AMReX_GpuContainers.H"
 
 namespace kynema_sgf::pde {
 
@@ -117,6 +119,10 @@ struct PostSolveOp<VOF>
      *  empty cell is above the free surface and donates 0. Only cells at the
      *  free surface donate their own value, so small departures from 0 or 1
      *  away from the surface are not spread into the terrain.
+     *
+     *  With clipped donors, nearly every plane has donors that are all 0 or
+     *  all 1. The blanked cells of such a plane are set to that value
+     *  directly, and only the planes with other donor values are swept.
      */
     void fill_level(const int lev, kynema_sgf::ScratchField& scratch)
     {
@@ -170,52 +176,133 @@ struct PostSolveOp<VOF>
                 });
             amrex::Gpu::streamSynchronize();
         }
+
+        // Each k-plane is filled independently. In a plane whose donors are
+        // all 0 or all 1, every reachable cell receives that value, so the
+        // blanked cells of such a plane are set directly. Only the remaining
+        // (mixed) planes are swept.
+        const int klo = domain.smallEnd(2);
+        const int nk = domain.length(2);
+        // Per plane: [0, nk) has a 0 donor, [nk, 2nk) has a 1 donor,
+        // [2nk, 3nk) has another donor value
+        amrex::Gpu::DeviceVector<int> has_val(3 * nk, 0);
+        {
+            auto* hv = has_val.data();
+            const auto buf_arrs = buf.const_arrays();
+            amrex::ParallelFor(
+                buf, amrex::IntVect(0),
+                [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                    const amrex::Real val = buf_arrs[nbx](i, j, k, 0);
+                    if (val >= 0.0_rt) {
+                        const int kind =
+                            (val == 0.0_rt) ? 0 : ((val == 1.0_rt) ? 1 : 2);
+                        int* flag = hv + kind * nk + (k - klo);
+                        if (*flag == 0) {
+                            amrex::HostDevice::Atomic::Add(flag, 1);
+                        }
+                    }
+                });
+            amrex::Gpu::streamSynchronize();
+        }
+        amrex::Vector<int> has_val_h(3 * nk);
+        amrex::Gpu::copy(
+            amrex::Gpu::deviceToHost, has_val.begin(), has_val.end(),
+            has_val_h.begin());
+        amrex::ParallelAllReduce::Max(
+            has_val_h.data(), 3 * nk,
+            amrex::ParallelContext::CommunicatorSub());
+
+        // Uniform value per plane, or -1 when the plane has no donors or is
+        // mixed; mixed planes lie within [kmix_lo, kmix_hi]
+        amrex::Vector<amrex::Real> uniform_h(nk, -1.0_rt);
+        int kmix_lo = domain.bigEnd(2) + 1;
+        int kmix_hi = klo - 1;
+        for (int kk = 0; kk < nk; ++kk) {
+            const int n_types =
+                has_val_h[kk] + has_val_h[nk + kk] + has_val_h[2 * nk + kk];
+            if (n_types == 1 && has_val_h[2 * nk + kk] == 0) {
+                uniform_h[kk] = (has_val_h[nk + kk] > 0) ? 1.0_rt : 0.0_rt;
+            } else if (n_types > 0) {
+                kmix_lo = amrex::min(kmix_lo, kk + klo);
+                kmix_hi = amrex::max(kmix_hi, kk + klo);
+            }
+        }
+        amrex::Gpu::DeviceVector<amrex::Real> uniform(nk);
+        amrex::Gpu::copy(
+            amrex::Gpu::hostToDevice, uniform_h.begin(), uniform_h.end(),
+            uniform.begin());
+        {
+            const auto* un = uniform.data();
+            const auto buf_arrs = buf.arrays();
+            amrex::ParallelFor(
+                buf, amrex::IntVect(0),
+                [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
+                    auto bf = buf_arrs[nbx];
+                    if (bf(i, j, k, 0) < 0.0_rt) {
+                        bf(i, j, k, 0) = un[k - klo];
+                    }
+                });
+            amrex::Gpu::streamSynchronize();
+        }
         buf.FillBoundary(0, 1, ngrow, periodicity);
+        // Cells outside the swept planes keep equal values in both components
+        amrex::MultiFab::Copy(buf, buf, 0, 1, 1, ngrow);
 
         int src = 0;
-        while (true) {
+        while (kmix_lo <= kmix_hi) {
             const int dst = 1 - src;
-            const auto buf_arrs = buf.arrays();
-            auto nfilled = amrex::ParReduce(
-                amrex::TypeList<amrex::ReduceOpSum>{},
-                amrex::TypeList<amrex::Long>{}, buf, amrex::IntVect(0),
-                [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k)
-                    -> amrex::GpuTuple<amrex::Long> {
-                    const auto& bf = buf_arrs[nbx];
-                    const amrex::Real cur = bf(i, j, k, src);
-                    if (cur >= 0.0_rt) {
-                        bf(i, j, k, dst) = cur;
+            amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
+            amrex::ReduceData<amrex::Long> reduce_data(reduce_op);
+            for (amrex::MFIter mfi(buf); mfi.isValid(); ++mfi) {
+                amrex::Box bx = mfi.validbox();
+                bx.setSmall(2, amrex::max(bx.smallEnd(2), kmix_lo));
+                bx.setBig(2, amrex::min(bx.bigEnd(2), kmix_hi));
+                if (!bx.ok()) {
+                    continue;
+                }
+                const auto bf = buf.array(mfi);
+                reduce_op.eval(
+                    bx, reduce_data,
+                    [=] AMREX_GPU_DEVICE(
+                        int i, int j, int k) -> amrex::GpuTuple<amrex::Long> {
+                        const amrex::Real cur = bf(i, j, k, src);
+                        if (cur >= 0.0_rt) {
+                            bf(i, j, k, dst) = cur;
+                            return {0};
+                        }
+                        amrex::Real sum = 0.0_rt;
+                        int cnt = 0;
+                        for (int ni = -1; ni <= 1; ++ni) {
+                            for (int nj = -1; nj <= 1; ++nj) {
+                                const int ii = i + ni;
+                                const int jj = j + nj;
+                                if (!domain.contains(ii, jj, k)) {
+                                    continue;
+                                }
+                                const amrex::Real nval = bf(ii, jj, k, src);
+                                if (nval >= 0.0_rt && !(ni == 0 && nj == 0)) {
+                                    sum += nval;
+                                    ++cnt;
+                                }
+                            }
+                        }
+                        if (cnt > 1) {
+                            amrex::Real val =
+                                sum / static_cast<amrex::Real>(cnt);
+                            // Snap to VOF bounds
+                            if (val < vof_tiny) {
+                                val = 0.0_rt;
+                            } else if (val > 1.0_rt - vof_tiny) {
+                                val = 1.0_rt;
+                            }
+                            bf(i, j, k, dst) = val;
+                            return {1};
+                        }
+                        bf(i, j, k, dst) = -1.0_rt;
                         return {0};
-                    }
-                    amrex::Real sum = 0.0_rt;
-                    int cnt = 0;
-                    for (int ni = -1; ni <= 1; ++ni) {
-                        for (int nj = -1; nj <= 1; ++nj) {
-                            const int ii = i + ni;
-                            const int jj = j + nj;
-                            if (!domain.contains(ii, jj, k)) {
-                                continue;
-                            }
-                            const amrex::Real nval = bf(ii, jj, k, src);
-                            if (nval >= 0.0_rt && !(ni == 0 && nj == 0)) {
-                                sum += nval;
-                                ++cnt;
-                            }
-                        }
-                    }
-                    if (cnt > 1) {
-                        bf(i, j, k, dst) = sum / static_cast<amrex::Real>(cnt);
-                        // Snap to VOF bounds
-                        if (bf(i, j, k, dst) < vof_tiny) {
-                            bf(i, j, k, dst) = 0.0_rt;
-                        } else if (bf(i, j, k, dst) > 1.0_rt - vof_tiny) {
-                            bf(i, j, k, dst) = 1.0_rt;
-                        }
-                        return {1};
-                    }
-                    bf(i, j, k, dst) = -1.0_rt;
-                    return {0};
-                });
+                    });
+            }
+            amrex::Long nfilled = amrex::get<0>(reduce_data.value(reduce_op));
             amrex::ParallelDescriptor::ReduceLongSum(nfilled);
             buf.FillBoundary(dst, 1, ngrow, periodicity);
             src = dst;

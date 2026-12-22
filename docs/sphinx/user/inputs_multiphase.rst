@@ -62,6 +62,11 @@ The extrapolation is performed after the vof solve and before the density is com
 - Only lateral neighbors are used, so each horizontal plane of cells is filled independently of
   the planes above and below it.
 - Blanked cells that are not reachable from any non-blanked cell keep their existing vof value.
+- In a plane where every contributing value (after the clipping described below) is 0, or every
+  one is 1, all blanked cells of the plane are set to that value directly, without sweeps. This
+  gives the same result as the sweeps for every reachable cell, and it also sets blanked cells in
+  that plane that are not reachable. Only the planes near the free surface, which have other
+  contributing values, are swept.
 - The value an unblanked cell contributes is clipped using its unblanked neighbors directly above
   and below it. A cell beneath a cell with vof of at least 0.99 is treated as submerged and
   contributes 1; otherwise, a cell above a cell with vof below 0.01 is treated as above the free

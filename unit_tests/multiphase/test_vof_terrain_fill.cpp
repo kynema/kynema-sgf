@@ -296,6 +296,40 @@ TEST_F(VOFTerrainFillTest, uniform_vof_block)
     EXPECT_NEAR(error_fld(0).max(0), 0.0_rt, tol);
 }
 
+//! Planes whose donors are all 0 or all 1 are set directly, without sweeps
+TEST_F(VOFTerrainFillTest, uniform_planes_set_directly)
+{
+    setup_sim();
+
+    auto& repo = sim().repo();
+    auto& vof = repo.get_field("vof");
+    auto& blanking = repo.get_int_field("terrain_blank");
+    kynema_sgf::pde::PostSolveOp<kynema_sgf::pde::VOF> post_solve(
+        sim(), vof_fields());
+    auto error_ptr = repo.create_scratch_field(1, 0);
+    auto& error_fld = *error_ptr;
+
+    for (const amrex::Real vof_fluid : {1.0_rt, 0.0_rt}) {
+        init_blanked_block(vof, blanking, vof_fluid);
+        if (vof_fluid == 0.0_rt) {
+            // Start the terrain away from the expected value
+            run_algorithm(vof, [&](const int lev, const amrex::MFIter& mfi) {
+                const auto& vof_arr = vof(lev).array(mfi);
+                const auto& blank_arr = blanking(lev).const_array(mfi);
+                amrex::ParallelFor(
+                    mfi.validbox(), [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+                        if (blank_arr(i, j, k) == 1) {
+                            vof_arr(i, j, k) = 0.5_rt;
+                        }
+                    });
+            });
+        }
+        post_solve.extrapolate_vof_into_terrain();
+        get_error_uniform(error_fld, vof, vof_fluid);
+        EXPECT_NEAR(error_fld(0).max(0), 0.0_rt, tol);
+    }
+}
+
 //! Blanked cells average their lateral neighbors only, not their z neighbors
 TEST_F(VOFTerrainFillTest, lateral_average_only)
 {
