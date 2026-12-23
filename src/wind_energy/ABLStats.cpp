@@ -10,9 +10,11 @@
 #include "src/equation_systems/PDEHelpers.H"
 #include "src/equation_systems/SchemeTraits.H"
 #include "src/equation_systems/tke/TKE.H"
+#include "src/utilities/linear_interpolation.H"
 
 #include "AMReX_ParmParse.H"
 #include "AMReX_ParallelDescriptor.H"
+#include "AMReX_ParallelReduce.H"
 #include "AMReX_REAL.H"
 #include "AMReX_Vector.H"
 #include "AMReX_ValLocPair.H"
@@ -355,7 +357,7 @@ void ABLStats::compute_zi()
                 for (int k = lo.z; k <= hi.z; ++k) {
                     if (a(i, j, k) > vmax) {
                         vmax = a(i, j, k);
-                        idxmax = i;
+                        idxmax = k;
                     }
                 }
                 zi_sum += (idxmax + amrex::Real(0.5_rt)) * m_dn;
@@ -364,9 +366,9 @@ void ABLStats::compute_zi()
 #endif
     }
 
-    amrex::ParallelReduce::Sum(
-        zi_sum, amrex::ParallelDescriptor::IOProcessorNumber(),
-        amrex::ParallelDescriptor::Communicator());
+    // Make zi known on every rank, not only on the I/O rank
+    amrex::ParallelAllReduce::Sum(
+        zi_sum, amrex::ParallelDescriptor::Communicator());
 
     amrex::Long npts = 1;
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
@@ -675,22 +677,35 @@ void ABLStats::write_netcdf()
         }
 
         {
+            // The forcing profiles are defined on their own heights (the
+            // finest-level plane averages, or the input file heights for
+            // tendency forcing), which differ from the statistics heights
+            // when ABL.stats_max_level is below the finest level: interpolate
+            // them onto the statistics heights before writing
             if (m_abl_meso_mom_forcing != nullptr) {
+                const auto& zforce = m_abl_meso_mom_forcing->forcing_heights();
                 amrex::Vector<amrex::Real> meso_forcing_mom_u(n_levels);
                 amrex::Vector<amrex::Real> meso_forcing_mom_v(n_levels);
 
-                meso_forcing_mom_u = m_abl_meso_mom_forcing->mom_u_error();
+                interp::linear(
+                    zforce, m_abl_meso_mom_forcing->mom_u_error(),
+                    m_pa_vel.line_centroids(), meso_forcing_mom_u);
                 auto var_x = grp.var("abl_meso_forcing_mom_x");
                 var_x.put(meso_forcing_mom_u.data(), start, count);
 
-                meso_forcing_mom_v = m_abl_meso_mom_forcing->mom_v_error();
+                interp::linear(
+                    zforce, m_abl_meso_mom_forcing->mom_v_error(),
+                    m_pa_vel.line_centroids(), meso_forcing_mom_v);
                 auto var_y = grp.var("abl_meso_forcing_mom_y");
                 var_y.put(meso_forcing_mom_v.data(), start, count);
             }
             if (m_abl_meso_temp_forcing != nullptr) {
                 amrex::Vector<amrex::Real> meso_forcing_theta(n_levels);
 
-                meso_forcing_theta = m_abl_meso_temp_forcing->theta_error();
+                interp::linear(
+                    m_abl_meso_temp_forcing->forcing_heights(),
+                    m_abl_meso_temp_forcing->theta_error(),
+                    m_pa_temp.line_centroids(), meso_forcing_theta);
                 auto var_theta = grp.var("abl_meso_forcing_theta");
                 var_theta.put(meso_forcing_theta.data(), start, count);
             }

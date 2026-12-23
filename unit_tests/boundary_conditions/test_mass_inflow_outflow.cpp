@@ -233,11 +233,13 @@ protected:
             amrex::ParmParse("amr").add("max_level", 1);
             amrex::ParmParse("amr").add("blocking_factor", 2);
             create_mesh_instance<RefineMesh>();
-            auto refinement =
-                std::make_unique<kynema_sgf::CartBoxRefinement>(sim());
+            auto* refined_mesh = mesh<RefineMesh>();
+            AMREX_ALWAYS_ASSERT(refined_mesh != nullptr);
+            auto refinement = std::make_unique<kynema_sgf::CartBoxRefinement>(
+                refined_mesh->sim());
             std::stringstream boxes("1\n2\n0 0 0 2 8 8\n6 0 0 8 8 8\n");
-            refinement->read_inputs(mesh(), boxes);
-            mesh<RefineMesh>()->refine_criteria_vec().push_back(
+            refinement->read_inputs(*refined_mesh, boxes);
+            refined_mesh->refine_criteria_vec().push_back(
                 std::move(refinement));
         }
         initialize_mesh();
