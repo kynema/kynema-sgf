@@ -185,7 +185,8 @@ struct PostSolveOp<VOF>
         const int nk = domain.length(2);
         // Per plane: [0, nk) has a 0 donor, [nk, 2nk) has a 1 donor,
         // [2nk, 3nk) has another donor value
-        amrex::Gpu::DeviceVector<int> has_val(3 * nk, 0);
+        const int nflags = 3 * nk;
+        amrex::Gpu::DeviceVector<int> has_val(nflags, 0);
         {
             auto* hv = has_val.data();
             const auto buf_arrs = buf.const_arrays();
@@ -194,9 +195,13 @@ struct PostSolveOp<VOF>
                 [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
                     const amrex::Real val = buf_arrs[nbx](i, j, k, 0);
                     if (val >= 0.0_rt) {
-                        const int kind =
-                            (val == 0.0_rt) ? 0 : ((val == 1.0_rt) ? 1 : 2);
-                        int* flag = hv + kind * nk + (k - klo);
+                        // Exactly 0 or exactly 1 (donors lie in [0, 1]); any
+                        // other value, however close, makes the plane mixed
+                        const bool is_zero = !(val > 0.0_rt);
+                        const bool is_one = !(val < 1.0_rt) && !(val > 1.0_rt);
+                        const int kind = is_zero ? 0 : (is_one ? 1 : 2);
+                        const int idx = (kind * nk) + (k - klo);
+                        int* flag = hv + idx;
                         if (*flag == 0) {
                             amrex::HostDevice::Atomic::Add(flag, 1);
                         }
@@ -204,12 +209,12 @@ struct PostSolveOp<VOF>
                 });
             amrex::Gpu::streamSynchronize();
         }
-        amrex::Vector<int> has_val_h(3 * nk);
+        amrex::Vector<int> has_val_h(nflags);
         amrex::Gpu::copy(
             amrex::Gpu::deviceToHost, has_val.begin(), has_val.end(),
             has_val_h.begin());
         amrex::ParallelAllReduce::Max(
-            has_val_h.data(), 3 * nk,
+            has_val_h.data(), nflags,
             amrex::ParallelContext::CommunicatorSub());
 
         // Uniform value per plane, or -1 when the plane has no donors or is
@@ -219,8 +224,8 @@ struct PostSolveOp<VOF>
         int kmix_hi = klo - 1;
         for (int kk = 0; kk < nk; ++kk) {
             const int n_types =
-                has_val_h[kk] + has_val_h[nk + kk] + has_val_h[2 * nk + kk];
-            if (n_types == 1 && has_val_h[2 * nk + kk] == 0) {
+                has_val_h[kk] + has_val_h[nk + kk] + has_val_h[(2 * nk) + kk];
+            if (n_types == 1 && has_val_h[(2 * nk) + kk] == 0) {
                 uniform_h[kk] = (has_val_h[nk + kk] > 0) ? 1.0_rt : 0.0_rt;
             } else if (n_types > 0) {
                 kmix_lo = amrex::min(kmix_lo, kk + klo);
@@ -280,7 +285,7 @@ struct PostSolveOp<VOF>
                                     continue;
                                 }
                                 const amrex::Real nval = bf(ii, jj, k, src);
-                                if (nval >= 0.0_rt && !(ni == 0 && nj == 0)) {
+                                if (nval >= 0.0_rt && (ni != 0 || nj != 0)) {
                                     sum += nval;
                                     ++cnt;
                                 }
