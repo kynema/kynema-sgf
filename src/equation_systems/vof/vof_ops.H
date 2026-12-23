@@ -106,6 +106,95 @@ struct PostSolveOp<VOF>
         amrex::Gpu::streamSynchronize();
     }
 
+    /** Box-planes of a level that are filled as a whole
+     *
+     *  A box-plane is the set of cells of one box in one k-plane. It
+     *  qualifies when neither it nor any box next to it (periodic images
+     *  included) has an unblanked cell in that plane. Returns one flag per
+     *  local box and plane, indexed local_index * nkm + (k - kmlo), for the
+     *  planes kmlo <= k < kmlo + nkm.
+     */
+    amrex::Gpu::DeviceVector<int> box_fill_planes(
+        const int lev,
+        const amrex::MultiFab& buf,
+        const int kmlo,
+        const int nkm)
+    {
+        const auto& blanking = m_sim.repo().get_int_field("terrain_blank");
+        const auto& ba = buf.boxArray();
+        const auto nbox = static_cast<amrex::Long>(ba.size());
+        const int kmhi = kmlo + nkm - 1;
+
+        // Box-planes (of all boxes) that hold an unblanked cell
+        amrex::Gpu::DeviceVector<int> wet(nbox * nkm, 0);
+        for (amrex::MFIter mfi(buf); mfi.isValid(); ++mfi) {
+            amrex::Box bx = mfi.validbox();
+            bx.setSmall(2, amrex::max(bx.smallEnd(2), kmlo));
+            bx.setBig(2, amrex::min(bx.bigEnd(2), kmhi));
+            if (!bx.ok()) {
+                continue;
+            }
+            const auto blk = blanking(lev).const_array(mfi);
+            int* wb =
+                wet.data() + (static_cast<amrex::Long>(mfi.index()) * nkm);
+            amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+                if (blk(i, j, k) == 0) {
+                    int* flag = wb + (k - kmlo);
+                    if (*flag == 0) {
+                        amrex::HostDevice::Atomic::Add(flag, 1);
+                    }
+                }
+            });
+        }
+        amrex::Gpu::streamSynchronize();
+        amrex::Vector<int> wet_h(wet.size());
+        amrex::Gpu::copy(
+            amrex::Gpu::deviceToHost, wet.begin(), wet.end(), wet_h.begin());
+        amrex::ParallelAllReduce::Max(
+            wet_h.data(), static_cast<int>(wet_h.size()),
+            amrex::ParallelContext::CommunicatorSub());
+
+        const auto shifts = m_sim.mesh().Geom(lev).periodicity().shiftIntVect();
+        amrex::Vector<int> qual_h(
+            static_cast<amrex::Long>(buf.local_size()) * nkm, 0);
+        for (amrex::MFIter mfi(buf); mfi.isValid(); ++mfi) {
+            const int ib = mfi.index();
+            const auto off = static_cast<amrex::Long>(mfi.LocalIndex()) * nkm;
+            amrex::Vector<amrex::Long> nbrs;
+            for (const auto& sh : shifts) {
+                for (const auto& is :
+                     ba.intersections(amrex::grow(ba[ib], 1) + sh)) {
+                    if (is.first != ib) {
+                        nbrs.push_back(
+                            static_cast<amrex::Long>(is.first) * nkm);
+                    }
+                }
+            }
+            const auto& vb = mfi.validbox();
+            const auto self = static_cast<amrex::Long>(ib) * nkm;
+            for (int kk = 0; kk < nkm; ++kk) {
+                const int k = kmlo + kk;
+                if (k < vb.smallEnd(2) || k > vb.bigEnd(2) ||
+                    wet_h[self + kk] != 0) {
+                    continue;
+                }
+                bool dry = true;
+                for (const auto n : nbrs) {
+                    if (wet_h[n + kk] != 0) {
+                        dry = false;
+                        break;
+                    }
+                }
+                qual_h[off + kk] = dry ? 1 : 0;
+            }
+        }
+        amrex::Gpu::DeviceVector<int> qual(qual_h.size());
+        amrex::Gpu::copy(
+            amrex::Gpu::hostToDevice, qual_h.begin(), qual_h.end(),
+            qual.begin());
+        return qual;
+    }
+
     /** Lateral fill of the uncovered blanked cells of one level
      *
      *  Blanked cells that border unblanked cells (including diagonally, within
@@ -123,6 +212,13 @@ struct PostSolveOp<VOF>
      *  With clipped donors, nearly every plane has donors that are all 0 or
      *  all 1. The blanked cells of such a plane are set to that value
      *  directly, and only the planes with other donor values are swept.
+     *
+     *  Within a swept plane, a box that has no unblanked cell in that plane,
+     *  and whose neighboring boxes have none either, is filled as a whole:
+     *  once at least two cells of the ring around the box are assigned, all
+     *  its cells take the ring average. The fill then crosses such boxes in
+     *  one sweep each instead of one sweep per cell. Boxes with or next to
+     *  unblanked cells are swept cell by cell.
      */
     void fill_level(const int lev, kynema_sgf::ScratchField& scratch)
     {
@@ -253,9 +349,79 @@ struct PostSolveOp<VOF>
         // Cells outside the swept planes keep equal values in both components
         amrex::MultiFab::Copy(buf, buf, 0, 1, 1, ngrow);
 
+        // Box-planes filled as a whole, and per sweep the value each one
+        // takes (negative until its ring has at least two assigned cells)
+        const int nkm = amrex::max(kmix_hi - kmix_lo + 1, 0);
+        const int nbp = buf.local_size() * nkm;
+        amrex::Gpu::DeviceVector<int> box_fill;
+        amrex::Gpu::DeviceVector<amrex::Real> ring_val(nbp);
+        amrex::Gpu::DeviceVector<amrex::Box> local_boxes(buf.local_size());
+        if (nkm > 0) {
+            box_fill = box_fill_planes(lev, buf, kmix_lo, nkm);
+            amrex::Vector<amrex::Box> boxes_h(buf.local_size());
+            for (amrex::MFIter mfi(buf); mfi.isValid(); ++mfi) {
+                boxes_h[mfi.LocalIndex()] = mfi.validbox();
+            }
+            amrex::Gpu::copy(
+                amrex::Gpu::hostToDevice, boxes_h.begin(), boxes_h.end(),
+                local_boxes.begin());
+        }
+
         int src = 0;
         while (kmix_lo <= kmix_hi) {
             const int dst = 1 - src;
+            if (nbp > 0) {
+                const auto buf_carrs = buf.const_arrays();
+                const int* bfill = box_fill.data();
+                const amrex::Box* lboxes = local_boxes.data();
+                amrex::Real* rval = ring_val.data();
+                const int kmlo = kmix_lo;
+                const int s = src;
+                amrex::ParallelFor(nbp, [=] AMREX_GPU_DEVICE(int idx) {
+                    rval[idx] = -1.0_rt;
+                    if (bfill[idx] == 0) {
+                        return;
+                    }
+                    const int li = idx / nkm;
+                    const int k = kmlo + (idx % nkm);
+                    const auto& a = buf_carrs[li];
+                    const auto lo = amrex::lbound(lboxes[li]);
+                    const auto hi = amrex::ubound(lboxes[li]);
+                    // Already assigned (all cells of the box-plane together)
+                    if (a(lo.x, lo.y, k, s) >= 0.0_rt) {
+                        return;
+                    }
+                    amrex::Real sum = 0.0_rt;
+                    int cnt = 0;
+                    auto add = [&](const int ii, const int jj) {
+                        if (domain.contains(ii, jj, k)) {
+                            const amrex::Real nval = a(ii, jj, k, s);
+                            if (nval >= 0.0_rt) {
+                                sum += nval;
+                                ++cnt;
+                            }
+                        }
+                    };
+                    for (int ii = lo.x - 1; ii <= hi.x + 1; ++ii) {
+                        add(ii, lo.y - 1);
+                        add(ii, hi.y + 1);
+                    }
+                    for (int jj = lo.y; jj <= hi.y; ++jj) {
+                        add(lo.x - 1, jj);
+                        add(hi.x + 1, jj);
+                    }
+                    if (cnt > 1) {
+                        amrex::Real val = sum / static_cast<amrex::Real>(cnt);
+                        // Snap to VOF bounds
+                        if (val < vof_tiny) {
+                            val = 0.0_rt;
+                        } else if (val > 1.0_rt - vof_tiny) {
+                            val = 1.0_rt;
+                        }
+                        rval[idx] = val;
+                    }
+                });
+            }
             amrex::ReduceOps<amrex::ReduceOpSum> reduce_op;
             amrex::ReduceData<amrex::Long> reduce_data(reduce_op);
             for (amrex::MFIter mfi(buf); mfi.isValid(); ++mfi) {
@@ -266,6 +432,11 @@ struct PostSolveOp<VOF>
                     continue;
                 }
                 const auto bf = buf.array(mfi);
+                const auto off =
+                    static_cast<amrex::Long>(mfi.LocalIndex()) * nkm;
+                const int* bfill = box_fill.data() + off;
+                const amrex::Real* rval = ring_val.data() + off;
+                const int kmlo = kmix_lo;
                 reduce_op.eval(
                     bx, reduce_data,
                     [=] AMREX_GPU_DEVICE(
@@ -274,6 +445,11 @@ struct PostSolveOp<VOF>
                         if (cur >= 0.0_rt) {
                             bf(i, j, k, dst) = cur;
                             return {0};
+                        }
+                        if (bfill[k - kmlo] != 0) {
+                            const amrex::Real val = rval[k - kmlo];
+                            bf(i, j, k, dst) = val;
+                            return {val >= 0.0_rt ? 1 : 0};
                         }
                         amrex::Real sum = 0.0_rt;
                         int cnt = 0;

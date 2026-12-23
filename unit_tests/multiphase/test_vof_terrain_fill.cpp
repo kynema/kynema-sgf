@@ -207,6 +207,27 @@ protected:
     }
 };
 
+//! Long domain in x with small boxes, so some terrain boxes are neither wet
+//! nor next to a wet box
+class VOFTerrainFillBoxTest : public VOFTerrainFillTest
+{
+protected:
+    void populate_parameters() override
+    {
+        VOFTerrainFillTest::populate_parameters();
+        {
+            amrex::ParmParse pp("amr");
+            amrex::Vector<int> ncell{{24, 8, 8}};
+            pp.addarr("n_cell", ncell);
+        }
+        {
+            amrex::ParmParse pp("geometry");
+            amrex::Vector<amrex::Real> probhi{{24.0_rt, 8.0_rt, 8.0_rt}};
+            pp.addarr("prob_hi", probhi);
+        }
+    }
+};
+
 //! Two levels, refined in a box given by its corners; the terrain is x > 4
 class VOFTerrainFillAMRTest : public VOFTerrainFillTest
 {
@@ -239,6 +260,68 @@ protected:
 
 constexpr amrex::Real tol =
     std::numeric_limits<amrex::Real>::epsilon() * 1.0e2_rt;
+
+//! Fluid for i < 4, terrain for i >= 4; liquid below k_interface, gas above,
+//! and an interface plane whose vof varies in y, so the cell-by-cell fill
+//! would vary in y across the terrain
+void init_box_fill_case(
+    kynema_sgf::Field& vof,
+    kynema_sgf::IntField& blanking,
+    const int k_interface,
+    const amrex::Real vof_terrain)
+{
+    run_algorithm(vof, [&](const int lev, const amrex::MFIter& mfi) {
+        const auto& bx = mfi.validbox();
+        const auto& vof_arr = vof(lev).array(mfi);
+        const auto& blank_arr = blanking(lev).array(mfi);
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+            const bool in_terrain = (i >= 4);
+            blank_arr(i, j, k) = in_terrain ? 1 : 0;
+            const amrex::Real v = (k < k_interface) ? 1.0_rt
+                                  : (k == k_interface)
+                                      ? (0.3_rt + (0.05_rt * j))
+                                      : 0.0_rt;
+            vof_arr(i, j, k) = in_terrain ? vof_terrain : v;
+        });
+    });
+    vof.fillpatch(0.0_rt);
+}
+
+//! Error in the interface plane of the box-fill case:
+//! - every terrain cell is assigned a value within the range of the donors;
+//! - cells next to the fluid (i = 4) take the average of their three fluid
+//!   neighbors, as without box fill (interior j only, away from the periodic
+//!   wrap of the y-varying donors);
+//! - in boxes that are neither wet nor next to a wet box (8 <= i < 20),
+//!   every cell of the box has the same value.
+void get_error_box_fill_case(
+    kynema_sgf::ScratchField& err_fld,
+    kynema_sgf::Field& vof,
+    const int k_interface,
+    const int box_size)
+{
+    run_algorithm(vof, [&](const int lev, const amrex::MFIter& mfi) {
+        const auto& bx = mfi.validbox();
+        const auto& err_arr = err_fld(lev).array(mfi);
+        const auto& vof_arr = vof(lev).const_array(mfi);
+        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE(int i, int j, int k) {
+            amrex::Real err = 0.0_rt;
+            if (k == k_interface && i >= 4) {
+                const amrex::Real val = vof_arr(i, j, k);
+                if (val < 0.3_rt || val > 0.65_rt) {
+                    err = 1.0_rt;
+                } else if (i == 4 && j >= 1 && j <= 6) {
+                    err = amrex::Math::abs(val - (0.3_rt + (0.05_rt * j)));
+                } else if (i >= 8 && i < 20) {
+                    const amrex::Real corner =
+                        vof_arr(i - (i % box_size), j - (j % box_size), k);
+                    err = amrex::Math::abs(val - corner);
+                }
+            }
+            err_arr(i, j, k) = err;
+        });
+    });
+}
 
 //! Set every blanked cell to a given vof value
 void set_blanked_vof(
@@ -582,6 +665,30 @@ TEST_F(VOFTerrainFillTest, submerged_and_gas_donors_clipped)
     get_error_clipped_donor_case(
         error_fld, vof, blanking, vof_interface, k_interface, k_top);
 
+    EXPECT_NEAR(error_fld(0).max(0), 0.0_rt, tol);
+}
+
+//! In a swept plane, terrain boxes away from the fluid are filled as a whole,
+//! while cells next to the fluid keep the cell-by-cell values
+TEST_F(VOFTerrainFillBoxTest, box_fill_away_from_fluid)
+{
+    setup_sim();
+    ASSERT_EQ(mesh().boxArray(0).size(), 24);
+
+    auto& repo = sim().repo();
+    auto& vof = repo.get_field("vof");
+    auto& blanking = repo.get_int_field("terrain_blank");
+    constexpr int k_interface = 3;
+    constexpr int box_size = 4;
+    init_box_fill_case(vof, blanking, k_interface, 0.25_rt);
+
+    kynema_sgf::pde::PostSolveOp<kynema_sgf::pde::VOF> post_solve(
+        sim(), vof_fields());
+    post_solve.extrapolate_vof_into_terrain();
+
+    auto error_ptr = repo.create_scratch_field(1, 0);
+    auto& error_fld = *error_ptr;
+    get_error_box_fill_case(error_fld, vof, k_interface, box_size);
     EXPECT_NEAR(error_fld(0).max(0), 0.0_rt, tol);
 }
 

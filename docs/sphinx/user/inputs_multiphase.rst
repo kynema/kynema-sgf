@@ -67,6 +67,12 @@ The extrapolation is performed after the vof solve and before the density is com
   gives the same result as the sweeps for every reachable cell, and it also sets blanked cells in
   that plane that are not reachable. Only the planes near the free surface, which have other
   contributing values, are swept.
+- In a swept plane, a box (grid) that has no unblanked cells in that plane, and whose neighboring
+  boxes have none either, is filled as a whole: once at least two cells of the ring of cells
+  around the box have values, every blanked cell of the box takes their average. The fill then
+  crosses such a box in a single sweep instead of one sweep per cell. Boxes that hold, or are
+  next to, unblanked cells are swept cell by cell, so cells near the fluid get the same values
+  as without this step; terrain farther from the fluid can get different values.
 - The value an unblanked cell contributes is clipped using its unblanked neighbors directly above
   and below it. A cell beneath a cell with vof of at least 0.99 is treated as submerged and
   contributes 1; otherwise, a cell above a cell with vof below 0.01 is treated as above the free
