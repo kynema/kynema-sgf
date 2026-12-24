@@ -850,6 +850,7 @@ Example for ``TurbineFastLine``::
    Actuator.TurbineFastLine.hub_height = 90.0
    Actuator.TurbineFastLine.num_points_blade = 64
    Actuator.TurbineFastLine.num_points_tower = 12
+   Actuator.TurbineFastLine.force_point_distribution_type = chord_clustered
    Actuator.TurbineFastLine.epsilon = 10.0 10.0 10.0
    Actuator.TurbineFastLine.epsilon_chord = 0.25 0.25 0.25
    Actuator.TurbineFastLine.fllc = 0
@@ -896,6 +897,39 @@ Example for ``TurbineFastLine``::
    **type:** int, required
 
    This is the number of actuator points along the tower.
+
+.. input_param:: Actuator.TurbineFastLine.force_point_distribution_type
+
+   **type:** String, optional, default = ``uniform``
+
+   Specifies the spacing distribution of actuator force points along a blade
+   (this does not affect tower force point spacing distribution).  The
+   options are ``uniform`` or ``chord_clustered``.  The ``uniform`` option
+   creates uniformly spaced actuator force points from root to tip of length
+   :math:`\delta = L_b / (N_a-1)`, where :math:`delta` is the actuator element
+   length, :math:`L_b` is the blade length, and :math:`N_a` is the number of
+   blade actuator force points. (Note that the velocity sampling and force
+   application points need not be the same.  Velocity sampling points are
+   dictated by the Aerodyn blade input file.)  The ``chord_clustered`` option
+   creates a local blade actuator force point spacing distribution that
+   scales with the local blade chord.  In other words, where the blade chord
+   is small, the actuator spacing will be small; where the chord is large,
+   the actuator spacing will be large.  This option should be used with a
+   chord-scaled epsilon (when ``Actuator.TurbineFastLine.epsilon_chord`` is
+   specified.  Note that the blade actuator force point distribution is not
+   calculated within kynema-sgf but rather inside of OpenFAST.  This setting
+   simply sends a flag to OpenFAST during initialization as to what type
+   of blade actuator force point spacing distribution to compute, pass back
+   to kynema-sgf, and use. The ``chord_clustered`` option is especially
+   useful when ``epsilon_chord`` is specified because the dimensional 
+   :math:`\epsilon` becomes small in regions of small chord, such as near
+   the blade tip.  To provide adequate overlap of force point projection,
+   fine blade actuator force point spacing is required in these small
+   chord and small :math:`\epsilon` regions.  With ``uniform`` spacing, the
+   spacing requirement would be dictated by this need for fine spacing at the
+   tip, so fine spacing would have to be used everywhere.  The
+   ``chord_clustered`` options greatly reduces the number of actuator force
+   points required when operating in this mode.
 
 .. input_param:: Actuator.TurbineFastLine.epsilon
 
