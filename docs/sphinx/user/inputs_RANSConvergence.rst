@@ -249,7 +249,7 @@ Inputs
    Simulation time at which monitoring begins. There is no default and a value
    of zero is rejected. A KLAxell run is driven toward its target by forcing
    terms that ramp in over time, such as
-   :input_param:`DragForcing.bc_forcing_time_factor` and the mesoscale sponge.
+   :input_param:`DragForcing.stair_step.bc_forcing_time_factor` and the mesoscale sponge.
    Convergence measured before those ramps have finished says only that the
    solution is tracking a moving target, so this delay must be chosen
    deliberately rather than defaulted.

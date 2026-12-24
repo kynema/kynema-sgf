@@ -38,7 +38,8 @@ io.int_outputs = terrain_blank terrain_drag
 # TerrainDrag must come before ForestDrag
 incflo.physics = FreeStream TerrainDrag ForestDrag
 ICNS.source_terms                        = DragForcing ForestForcing
-DragForcing.is_laminar = 1
+DragForcing.ib_method = stair_step
+DragForcing.stair_step.wall_model = none
 TerrainDrag.terrain_file = "terrain.amrwind"
 ForestDrag.forest_file = "forest.amrwind"
 amr.n_cell              =  32 32 32    # Grid cells at coarsest AMRlevel
