@@ -924,7 +924,7 @@ Example for ``TurbineFastLine``::
    length, :math:`L_b` is the blade length, and :math:`N_a` is the number of
    blade actuator force points. (Note that the velocity sampling and force
    application points need not be the same.  Velocity sampling points are
-   dictated by the Aerodyn blade input file.)  The ``chord_clustered`` option
+   dictated by the AeroDyn blade input file.)  The ``chord_clustered`` option
    creates a local blade actuator force point spacing distribution that
    scales with the local blade chord.  In other words, where the blade chord
    is small, the actuator spacing will be small; where the chord is large,
