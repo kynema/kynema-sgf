@@ -63,6 +63,7 @@ ABL.bndry_output_format = native
 
 OceanWaves.label = W2A1
 OceanWaves.W2A1.type = W2AWaves
+OceanWaves.W2A1.fft_reconstruction = pruned_deterministic
 OceanWaves.W2A1.HOS_modes_filename = ../ow_w2a/modes_HOS_SWENSE.dat
 # Offset to include wave troughs in domain
 OceanWaves.W2A1.zero_sea_level = 10

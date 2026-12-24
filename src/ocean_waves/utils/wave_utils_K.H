@@ -32,6 +32,47 @@ AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real free_surface_to_vof(
     return volfrac;
 }
 
+/** Liquid velocity component at the approximate z-location of the liquid
+ *  centroid of a cell
+ *
+ *  Cell-centered wave velocities are point values, but the liquid in a
+ *  partially filled cell occupies only its lower portion. Only the vertical
+ *  position of the liquid centroid is approximated, assuming a horizontal
+ *  interface: z_bottom + 0.5 * vof * dz. This always lies between the
+ *  cell center below (vof -> 0 gives the bottom face) and the current cell
+ *  center (vof -> 1), so this is an interpolation and never an extrapolation.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+approx_liquid_centroid_z_interp(
+    const amrex::Real vof, const amrex::Real vel_below, const amrex::Real vel)
+{
+    if (vof > 1.0_rt - constants::VOF_TOL) {
+        return vel;
+    }
+    const amrex::Real s = 0.5_rt * (1.0_rt + vof);
+    return vel_below + (s * (vel - vel_below));
+}
+
+// Approx. z of liquid centroid in a cell, assuming a horizontal interface at
+// eta: midpoint of [z_bottom, clamp(eta, z_bottom, z_top)]. Never above eta, so
+// wave kinematics are not extrapolated above the surface
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real liquid_centroid_z(
+    const amrex::Real eta, const amrex::Real z_center, const amrex::Real dz)
+{
+    const amrex::Real z_bottom = z_center - (0.5_rt * dz);
+    const amrex::Real z_top = z_center + (0.5_rt * dz);
+    const amrex::Real z_surf =
+        amrex::min<amrex::Real>(amrex::max<amrex::Real>(eta, z_bottom), z_top);
+    return 0.5_rt * (z_bottom + z_surf);
+}
+
+// Free surface below cell top (liquid_centroid_z differs from cell center)
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE bool surface_below_cell_top(
+    const amrex::Real eta, const amrex::Real z_center, const amrex::Real dz)
+{
+    return eta < z_center + (0.5_rt * dz);
+}
+
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
 gamma_generate(const amrex::Real x, const amrex::Real gen_length)
 {

@@ -283,6 +283,15 @@ if(KYNEMA_SGF_ENABLE_DOCUMENTATION)
   add_subdirectory(docs)
 endif()
 
+# Classes that only register themselves with a factory are dropped when an
+# application links the static library, so install the objects as well. The
+# application can then link them directly.
+set(kynema_sgf_install_objects "")
+get_target_property(ks_api_lib_type ${ks_api_lib} TYPE)
+if(ks_api_lib_type STREQUAL "STATIC_LIBRARY")
+  set(kynema_sgf_install_objects OBJECTS DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
+
 #Define what we want to be installed during a make install
 install(
   TARGETS ${kynema_sgf_exe_name}
@@ -290,7 +299,8 @@ install(
   EXPORT ${PROJECT_NAME}Targets
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  ${kynema_sgf_install_objects})
 
 if(KYNEMA_SGF_ENABLE_UNIT_TESTS OR KYNEMA_SGF_ENABLE_TESTS)
   install(

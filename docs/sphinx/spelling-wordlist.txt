@@ -7,7 +7,9 @@ CMake
 CTest
 Ekman
 Euler
+Eulerian
 Exascale
+Fenton
 Flather
 Fortran
 FMB
@@ -37,6 +39,7 @@ adaptivity
 advected
 advection
 aero
+amg
 amr
 amrex
 anelastic
@@ -44,6 +47,7 @@ anisotropic
 azimuthal
 bicgcg
 bicgstab
+bitwise
 bool
 cartesian
 centerline
@@ -65,7 +69,6 @@ dimensionalize
 discretization
 discretized
 discretizes
-doxygen
 dropdown
 dt
 enstrophy
@@ -162,3 +165,9 @@ yhi
 yt
 zlo
 zhi
+backend
+bicubic
+MiB
+nonperiodic
+roundoff
+wavemaker

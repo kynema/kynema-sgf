@@ -14,26 +14,44 @@
 namespace kynema_sgf::ocean_waves {
 namespace relaxation_zones {
 
-/** Parse common data for modeling relaxation zones
- */
+/* Parse common data for modeling relaxation zones */
 void read_inputs(
     RelaxZonesBaseData& /*wdata*/,
     OceanWavesInfo& /*unused*/,
     const ::kynema_sgf::utils::MultiParser& /*pp*/);
 
-/** Initialize core data structures when modeling the IB geometry
- */
+/* Initialize relaxation-zone data structures. */
 void init_data_structures(CFDSim&);
 
-/** Harmonize the target wave solution with numerical beach */
+/* Harmonize the target wave solution with numerical beach */
 void modify_target_fields_for_beach(
     CFDSim& sim, const RelaxZonesBaseData& wdata);
 
-/** Set the free_surface height inside the relaxation zones
- */
+/* Relax the flow fields toward the target wave solution. */
 void apply_relaxation_zones(CFDSim& sim, const RelaxZonesBaseData& wdata);
 
 void update_target_vof(CFDSim& sim);
+
+/** Move partially filled cell velocities to the approximate z-location of
+ *  the liquid centroid (horizontal interface assumed), in place
+ *
+ *  Each column is swept from top to bottom, so the cell below is read before
+ *  it is modified and no temporary storage is needed. Cells with vof at or
+ *  below VOF_TOL and full cells are unchanged. vel must have at least ngrow +
+ *  1 ghost cells, and vof at least ngrow.
+ */
+void approx_liquid_centroid_z_velocity(
+    amrex::MultiFab& vel, const amrex::MultiFab& vof, int ngrow);
+
+/** Make target (liquid) velocity consistent with target vof by evaluating it
+ *  at the approximate z-location of the liquid centroid of partially filled
+ *  cells. Requires ow_velocity to
+ *  be regenerated before every call, which all wave theories do.
+ *  Only used for wave theories whose trait sets
+ *  interp_target_velocity_to_liquid_centroid (W2AWaves); Stokes and linear
+ *  waves evaluate their kinematics at utils::liquid_centroid_z directly.
+ */
+void update_target_velocity(CFDSim& sim);
 
 void prepare_netcdf_file(
     const std::string& /*ncfile*/,
@@ -104,6 +122,12 @@ struct UpdateTargetFieldsSecondaryOp<
         }
 
         relaxation_zones::update_target_vof(sim);
+        if constexpr (WaveTheoryTrait::
+                          interp_target_velocity_to_liquid_centroid) {
+            if (sim.physics_manager().contains("MultiPhase")) {
+                relaxation_zones::update_target_velocity(sim);
+            }
+        }
     }
 };
 
