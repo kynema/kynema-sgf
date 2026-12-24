@@ -408,7 +408,7 @@ protected:
 
             // Perform VOF solve
             // Advance states (new -> old)
-            sim().pde_manager().advance_states();
+            sim().pde_manager().rotate_state_history();
             // Get equation handle and perform init
             auto& seqn = pde_mgr(
                 kynema_sgf::pde::VOF::pde_name() + "-" +

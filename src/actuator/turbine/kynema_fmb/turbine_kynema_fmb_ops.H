@@ -1,6 +1,8 @@
 #ifndef TURBINE_KYNEMA_FMB_OPS_H
 #define TURBINE_KYNEMA_FMB_OPS_H
 
+#include <iomanip>
+#include <limits>
 #include <numbers>
 #include <yaml-cpp/yaml.h>
 #include "src/actuator/turbine/kynema_fmb/TurbineKynemaFMB.H"
@@ -144,6 +146,59 @@ void stage_checkpoint<TurbineKynemaFMB>(
     external_stage_checkpoint<TurbineKynemaFMB::DataType>(data);
 }
 
+// Structural loads f^n and their time (turbine root)
+template <>
+inline void write_model_load_history<TurbineKynemaFMB>(
+    typename TurbineKynemaFMB::DataType& data, std::ostream& os)
+{
+    const auto& hist = data.meta().ext_data.load_history;
+    const auto prec = os.precision();
+    os << std::setprecision(std::numeric_limits<double>::max_digits10);
+    restart::write_value(os, "has_structural_load", hist.has_n ? 1 : 0);
+    if (hist.has_n) {
+        os << "structural_load_time " << hist.time_n << '\n';
+        restart::write_value(
+            os, "structural_load", static_cast<int>(hist.n.size()));
+        for (const auto& load : hist.n) {
+            for (const auto value : load) {
+                os << value << ' ';
+            }
+            os << '\n';
+        }
+    }
+    os.precision(prec);
+}
+
+template <>
+inline bool read_model_load_history<TurbineKynemaFMB>(
+    typename TurbineKynemaFMB::DataType& data, std::istream& is)
+{
+    int has_n = 0;
+    if (!restart::read_value(is, "has_structural_load", has_n)) {
+        return false;
+    }
+    ::sgf_fmb::StructuralLoadHistory hist;
+    if (has_n != 0) {
+        std::string name;
+        int num = -1;
+        if (!(is >> name >> hist.time_n) || (name != "structural_load_time") ||
+            !restart::read_value(is, "structural_load", num) || (num < 0)) {
+            return false;
+        }
+        hist.n.resize(num);
+        for (auto& load : hist.n) {
+            for (auto& value : load) {
+                if (!(is >> value)) {
+                    return false;
+                }
+            }
+        }
+        hist.has_n = true;
+    }
+    data.meta().ext_data.load_history = hist;
+    return true;
+}
+
 template <>
 void determine_root_proc<TurbineKynemaFMB>(
     typename TurbineKynemaFMB::DataType& data,
@@ -196,6 +251,25 @@ struct ComputeLoadsOp<TurbineKynemaFMB, SrcTrait>
             "kynema-sgf::actuator::ComputeLoadsOp<"
             "TurbineKynemaFMB>");
         update_external_turbine_loads<TurbineKynemaFMB::DataType>(data);
+    }
+};
+
+/* Structural loads at t^{n+1} for the advance (Kynema-FMB FSI algorithm,
+ *  step 1): extrapolated from the loads at t^n and t^{n-1}
+ */
+template <typename SrcTrait>
+struct PredictLoadsOp<TurbineKynemaFMB, SrcTrait>
+{
+    void operator()(typename TurbineKynemaFMB::DataType& data)
+    {
+        BL_PROFILE("kynema-sgf::actuator::PredictLoadsOp<TurbineKynemaFMB>");
+        if (!data.info().is_root_proc) {
+            return;
+        }
+        const auto& time = data.sim().time();
+        ::sgf_fmb::predict_structural_loads(
+            data.meta().ext_data, time.current_time(), time.delta_t(),
+            data.info().load_accuracy == LoadAccuracy::second);
     }
 };
 

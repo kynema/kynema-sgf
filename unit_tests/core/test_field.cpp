@@ -217,7 +217,7 @@ TEST_F(FieldRepoTest, field_location)
     }
 }
 
-TEST_F(FieldRepoTest, field_advance_states)
+TEST_F(FieldRepoTest, field_rotate_state_history)
 {
     initialize_mesh();
 
@@ -232,7 +232,7 @@ TEST_F(FieldRepoTest, field_advance_states)
 
     velocity.setVal(amrex::Vector<amrex::Real>{vx, vy, vz});
     vel_old.setVal(std::numeric_limits<amrex::Real>::max());
-    field_repo.advance_states();
+    field_repo.rotate_state_history();
 
     const int nlevels = field_repo.num_active_levels();
     for (int lev = 0; lev < nlevels; ++lev) {
@@ -293,9 +293,9 @@ TEST_F(FieldRepoTest, field_create_state)
             std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt);
     }
 
-    // Ensure that advance states is a no op
+    // Ensure that rotating the state history is a no op
     EXPECT_FALSE(density.query_state(kynema_sgf::FieldState::Old));
-    density.advance_states();
+    density.rotate_state_history();
 }
 
 TEST_F(FieldRepoTest, scratch_fields)

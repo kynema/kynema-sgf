@@ -162,6 +162,22 @@ void refresh_wing_position(VecList& vpoints, VecList fpoints, const int npts)
     }
 }
 
+vs::Vector wing_velocity_at(
+    const vs::Vector& vtr,
+    const amrex::Real time,
+    const std::string& motion,
+    const amrex::Real period,
+    const vs::Vector& svec)
+{
+    if (amrex::toLower(motion) == "sine") {
+        const amrex::Real omega =
+            2.0_rt * std::numbers::pi_v<amrex::Real> / period;
+        return svec * (omega * std::cos(omega * time));
+    }
+    // "linear": constant velocity; "none": no motion
+    return vtr;
+}
+
 void new_wing_position_velocity(
     VecList& points,
     vs::Vector& vtr,

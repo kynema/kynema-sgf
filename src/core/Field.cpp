@@ -463,9 +463,9 @@ void Field::set_inflow_sibling_fields(
     }
 }
 
-void Field::advance_states()
+void Field::rotate_state_history()
 {
-    BL_PROFILE("kynema-sgf::Field::advance_states");
+    BL_PROFILE("kynema-sgf::Field::rotate_state_history");
     if (num_time_states() < 2) {
         return;
     }

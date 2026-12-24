@@ -122,7 +122,7 @@ void KLAxell<Transport>::update_turbulent_viscosity(
         const auto& rho_arrs = den(lev).const_arrays();
         const auto& gradT_arrs = gradT(lev).const_arrays();
         const auto& tlscale_arrs = (this->m_turb_lscale)(lev).arrays();
-        const auto& tke_arrs = (*this->m_tke)(lev).arrays();
+        const auto& tke_arrs = (*this->m_tke).state(fstate)(lev).arrays();
         const auto& buoy_prod_arrs = (this->m_buoy_prod)(lev).arrays();
         const auto& shear_prod_arrs = (this->m_shear_prod)(lev).arrays();
         const auto& beta_arrs = (*beta)(lev).const_arrays();
@@ -300,7 +300,8 @@ void KLAxell<Transport>::update_turbulent_viscosity(
 }
 
 template <typename Transport>
-void KLAxell<Transport>::update_alphaeff(Field& alphaeff)
+void KLAxell<Transport>::update_alphaeff(
+    Field& alphaeff, const FieldState fstate)
 {
 
     BL_PROFILE("kynema-sgf::" + this->identifier() + "::update_alphaeff");
@@ -308,7 +309,7 @@ void KLAxell<Transport>::update_alphaeff(Field& alphaeff)
     auto& mu_turb = this->m_mu_turb;
     auto& repo = mu_turb.repo();
 
-    fvm::gradient(*m_gradT, m_temperature);
+    fvm::gradient(*m_gradT, m_temperature.state(fstate));
     auto& gradT = *m_gradT;
     const amrex::GpuArray<amrex::Real, AMREX_SPACEDIM> gravity{
         m_gravity[0], m_gravity[1], m_gravity[2]};
@@ -319,7 +320,7 @@ void KLAxell<Transport>::update_alphaeff(Field& alphaeff)
         const auto& muturb_arrs = mu_turb(lev).arrays();
         const auto& alphaeff_arrs = alphaeff(lev).arrays();
         const auto& lam_diff_arrs = (*lam_alpha)(lev).arrays();
-        const auto& tke_arrs = (*this->m_tke)(lev).arrays();
+        const auto& tke_arrs = (*this->m_tke).state(fstate)(lev).arrays();
         const auto& gradT_arrs = gradT(lev).const_arrays();
         const auto& tlscale_arrs = (this->m_turb_lscale)(lev).arrays();
         const auto& beta_arrs = (*beta)(lev).const_arrays();
