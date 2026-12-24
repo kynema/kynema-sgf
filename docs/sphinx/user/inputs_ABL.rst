@@ -88,6 +88,19 @@ This section is for setting atmospheric boundary layer parameters.
    at the wall-modeled boundary. This is not a required argument because there are other options for
    setting up the surface temperature condition.
 
+.. input_param:: ABL.surface_temp_flux_timetable
+
+   **type:** String, optional
+
+   File name of a surface temperature flux time table, allowing the heat flux
+   (in K m/s) to change with time. The file starts with a one-line header,
+   followed by one line per entry with the time and the flux; the flux is
+   interpolated linearly in time and held at the first or last entry outside
+   the range of the table. This option cannot be combined with
+   :input_param:`ABL.surface_temp_flux`, :input_param:`ABL.surface_temp_timetable`
+   or :input_param:`ABL.surface_temp_rate`. With ``ABLMesoForcingTemp``, the
+   flux of the mesoscale file does not replace the flux of this table.
+
 .. input_param:: ABL.surface_temp_timetable
 
    **type:** String, optional
