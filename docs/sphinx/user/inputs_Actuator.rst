@@ -1002,8 +1002,9 @@ Example for ``TurbineFastLine``::
    otherwise. ``init`` and ``replay`` read ``openfast_input_file``.
    ``replay`` then advances OpenFAST to ``openfast_start_time`` with the
    velocities that an earlier run stored for this turbine in
-   ``fast_velocity_data/<label>.nc``. ``restart`` reads the OpenFAST
-   checkpoint ``openfast_restart_file``. An OpenFAST checkpoint
+   ``fast_velocity_data/<label>.nc``, which a run writes only with
+   :input_param:`Actuator.TurbineFastLine.write_velocity_data`. ``restart``
+   reads the OpenFAST checkpoint ``openfast_restart_file``. An OpenFAST checkpoint
    ``<fst root>.<OpenFAST step>.chkp`` is written with every checkpoint of
    the flow solver, the final one included.
 
@@ -1049,6 +1050,16 @@ Example for ``TurbineFastLine``::
    **type:** Real, optional, default=0
 
    This is the frontal area of the nacelle which is used to compute the force.
+
+.. input_param:: Actuator.TurbineFastLine.write_velocity_data
+
+   **type:** Bool, optional, default = false
+
+   Write the velocity at the actuator points to
+   ``fast_velocity_data/<label>.nc`` every time step, for a later run with
+   ``openfast_sim_mode = replay``. A replay that should itself be replayable
+   later sets it too. Restarting from an OpenFAST checkpoint
+   (``openfast_sim_mode = restart``) does not need the file.
 
 .. input_param:: Actuator.TurbineFastLine.output_interval
 

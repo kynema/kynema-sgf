@@ -175,7 +175,9 @@ void ExtTurbIface<SolverTurbine, SolverData>::init_turbine(const int local_id)
     switch (fi.sim_mode) {
     case ::ext_turb::SimMode::init: {
         ext_init_turbine(fi);
-        prepare_netcdf_file(fi);
+        if (fi.write_velocity_data) {
+            prepare_netcdf_file(fi);
+        }
         break;
     }
 
@@ -188,7 +190,9 @@ void ExtTurbIface<SolverTurbine, SolverData>::init_turbine(const int local_id)
 
     case ::ext_turb::SimMode::restart: {
         ext_restart_turbine(fi);
-        prepare_netcdf_file(fi);
+        if (fi.write_velocity_data) {
+            prepare_netcdf_file(fi);
+        }
         fi.is_solution0 = false;
         break;
     }
@@ -215,7 +219,9 @@ void ExtTurbIface<SolverTurbine, SolverData>::advance_turbine(
 
     auto& fi = *m_turbine_data[local_id];
     AMREX_ASSERT(!fi.is_solution0);
-    write_velocity_data(fi);
+    if (fi.write_velocity_data) {
+        write_velocity_data(fi);
+    }
     {
         // Default is off, unless a turbine model reads, populates stop_time
         const auto& tmax = fi.stop_time;
