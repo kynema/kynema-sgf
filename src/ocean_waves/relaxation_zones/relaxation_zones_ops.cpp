@@ -28,7 +28,10 @@ void read_inputs(
     pp.query("relax_zone_gen_length", wdata.gen_length);
     if (pp.contains("relax_zone_out_length")) {
         wdata.has_beach = false;
+        // With an outlet zone, the wave field is initialized by default, but
+        // the bulk can also start from rest
         wdata.init_wave_field = true;
+        pp.query("initialize_wave_field", wdata.init_wave_field);
         pp.query("relax_zone_out_length", wdata.beach_length);
     } else {
         pp.query("numerical_beach_length", wdata.beach_length);

@@ -99,11 +99,13 @@ evaluating wave kinematics at cell centers above the free surface.
 
 .. input_param:: OceanWaves.label.initialize_wave_field
 
-   **type:** Boolean, optional, default = false
+   **type:** Boolean, optional, default = false (true if relax_zone_out_length is specified)
 
    By default, the domain will be initialized with a flat interface; if this option
    is turned on, the wave profile will be initialized over the entire domain. If there is a specified
-   relax_zone_out_length, this option is automatically turned on.
+   relax_zone_out_length, this option is turned on by default. It can still be set to false, in which
+   case the wave profile is initialized only within the generation and outlet zones, and the rest of
+   the domain starts with a flat interface and no liquid velocity.
 
 .. input_param:: OceanWaves.label.current
 
