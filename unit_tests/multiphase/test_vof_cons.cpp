@@ -227,6 +227,8 @@ protected:
         seqn.initialize();
 
         for (int n = 0; n < niter; ++n) {
+            // The sweep order follows the time step
+            ++sim().time().time_index();
             // Copy new to old to prep for advection
             for (int lev = 0; lev < repo.num_active_levels(); ++lev) {
                 amrex::MultiFab::Copy(
@@ -259,6 +261,62 @@ protected:
             }
         }
     }
+    // Advects once from the same old state at the given time step
+    void advect_at_step(
+        kynema_sgf::pde::PDEBase& seqn, const int step, amrex::MultiFab& result)
+    {
+        auto& vof = sim().repo().get_field("vof");
+        sim().time().time_index() = step;
+        seqn.compute_advection_term(kynema_sgf::FieldState::Old);
+        seqn.post_solve_actions();
+        amrex::MultiFab::Copy(result, vof(0), 0, 0, 1, 0);
+    }
+
+    // The order of the directional sweeps belongs to the time step: repeating
+    // a step gives the same result, and the next step uses another order
+    void testing_sweep_order()
+    {
+        m_dt = 0.45_rt / m_vel / (amrex::Real)m_nx;
+        populate_parameters();
+        {
+            amrex::ParmParse pp("geometry");
+            amrex::Vector<int> periodic{{1, 1, 1}};
+            pp.addarr("is_periodic", periodic);
+        }
+        initialize_mesh();
+        auto& repo = sim().repo();
+        auto& pde_mgr = sim().pde_manager();
+        pde_mgr.register_icns();
+        sim().init_physics();
+
+        auto& vof = repo.get_field("vof");
+        initialize_volume_fractions(-1, m_nx, vof);
+        initialize_adv_velocities(
+            vof, repo.get_field("u_mac"), repo.get_field("v_mac"),
+            repo.get_field("w_mac"), {m_vel, 0.5_rt * m_vel, 0.25_rt * m_vel});
+        auto& seqn = pde_mgr(
+            kynema_sgf::pde::VOF::pde_name() + "-" +
+            kynema_sgf::fvm::Godunov::scheme_name());
+        seqn.initialize();
+        amrex::MultiFab::Copy(
+            vof.state(kynema_sgf::FieldState::Old)(0), vof(0), 0, 0,
+            vof.num_comp(), vof.num_grow());
+
+        const auto& ba = vof(0).boxArray();
+        const auto& dm = vof(0).DistributionMap();
+        amrex::MultiFab first(ba, dm, 1, 0);
+        amrex::MultiFab repeated(ba, dm, 1, 0);
+        amrex::MultiFab next(ba, dm, 1, 0);
+        advect_at_step(seqn, 1, first);
+        advect_at_step(seqn, 1, repeated);
+        advect_at_step(seqn, 2, next);
+
+        amrex::MultiFab::Subtract(repeated, first, 0, 0, 1, 0);
+        amrex::MultiFab::Subtract(next, first, 0, 0, 1, 0);
+        EXPECT_EQ(repeated.norm0(), 0.0_rt);
+        EXPECT_GT(next.norm0(), 1.0e-8_rt);
+    }
+
     const amrex::Real m_rho1 = 1000.0_rt;
     const amrex::Real m_rho2 = 1.0_rt;
     const amrex::Real m_vel = 5.0_rt;
@@ -274,6 +332,8 @@ TEST_F(VOFConsTest, Z) { testing_coorddir(2, 0.45_rt); }
 TEST_F(VOFConsTest, CFL045) { testing_coorddir(-1, 0.45_rt); }
 TEST_F(VOFConsTest, CFL01) { testing_coorddir(-1, 0.1_rt); }
 // Test transport across multiple mesh levels - just check conservation
+TEST_F(VOFConsTest, sweep_order_per_step) { testing_sweep_order(); }
+
 TEST_F(VOFConsTest, 2level) { testing_coorddir(-2, 0.5_rt * 0.45_rt); }
 
 } // namespace kynema_sgf_tests
