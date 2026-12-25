@@ -53,6 +53,9 @@ struct ReadInputsOp<TurbineFast, SrcTrait>
                 "Actuator: Invalid OpenFAST simulation mode: " + sim_mode);
         }
 
+        // Velocity file for a later replay: off unless requested
+        pp.query("write_velocity_data", tf.write_velocity_data);
+
         // If we are using OpenFAST restart file, require that the user provide
         // the path to the checkpoint file.
         if (tf.sim_mode == ::ext_turb::SimMode::restart) {

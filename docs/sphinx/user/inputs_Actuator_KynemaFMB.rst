@@ -241,6 +241,14 @@ Note: the FLLC-related inputs are identical to those used in the OpenFAST ALM wi
    with a warning; use ``output_interval`` instead. Kynema-FMB's own turbine
    output is written separately every Kynema-SGF time step.
 
+.. input_param:: Actuator.TurbineKynemaFMBLine.write_velocity_data
+
+   **type:** Bool, optional, default = false
+
+   Write the velocity at the actuator points to
+   ``kynema_fmb_velocity_data/<label>.nc`` every Kynema-SGF time step. A
+   restart from a Kynema-FMB checkpoint does not need the file.
+
 Restart and controller options
 """"""""""""""""""""""""""""""
 

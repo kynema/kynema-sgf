@@ -425,7 +425,9 @@ void ExtTurbIface<FastTurbine, FastSolverData>::ext_replay_turbine(
         m_solver_data.output_dir + "/" + fi.tlabel + ".nc";
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
         amrex::FileSystem::Exists(fname),
-        "FastIface: Cannot find OpenFAST velocity data file: " + fname);
+        "FastIface: Cannot find OpenFAST velocity data file: " + fname +
+            ". It is written only by runs with Actuator." + fi.tlabel +
+            ".write_velocity_data = true");
 
     auto ncf = ncutils::NCFile::open(fname, NC_NOWRITE);
     {
