@@ -1,4 +1,5 @@
 #include <cmath>
+#include <numbers>
 #include <string>
 
 #include "ks_test_utils/MeshTest.H"
@@ -18,7 +19,7 @@ constexpr int ncell = 8;
 // stratification of both signs
 void set_fields(kynema_sgf::FieldRepo& repo)
 {
-    const amrex::Real wavenumber = 2.0_rt * static_cast<amrex::Real>(M_PI) /
+    const amrex::Real wavenumber = 2.0_rt * std::numbers::pi_v<amrex::Real> /
                                    static_cast<amrex::Real>(ncell);
     auto& velocity = repo.get_field("velocity");
     auto& temperature = repo.get_field("temperature");
@@ -136,7 +137,8 @@ protected:
     // Takes a step and repeats it once. With reset_new_scalars, the new state
     // of every scalar is first put back to the old state: the repeat rebuilds
     // those new states, so this must not matter
-    amrex::Vector<amrex::MultiFab> repeated_step(const bool reset_new_scalars)
+    static amrex::Vector<amrex::MultiFab>
+    repeated_step(const bool reset_new_scalars)
     {
         incflo solver;
         solver.init_mesh();
