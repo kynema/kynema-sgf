@@ -920,7 +920,7 @@ Example for ``TurbineFastLine``::
    (this does not affect tower force point spacing distribution).  The
    options are ``uniform`` or ``chord_clustered``.  The ``uniform`` option
    creates uniformly spaced actuator force points from root to tip of length
-   :math:`\delta = L_b / (N_a-1)`, where :math:`delta` is the actuator element
+   :math:`\delta = L_b / (N_a-1)`, where :math:`\delta` is the actuator element
    length, :math:`L_b` is the blade length, and :math:`N_a` is the number of
    blade actuator force points. (Note that the velocity sampling and force
    application points need not be the same.  Velocity sampling points are
