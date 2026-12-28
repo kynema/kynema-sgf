@@ -30,6 +30,15 @@ void write_time_table(
     }
     amrex::ParallelDescriptor::Barrier();
 }
+
+void write_file(const std::string& fname, const std::string& contents)
+{
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::ofstream os(fname);
+        os << contents;
+    }
+    amrex::ParallelDescriptor::Barrier();
+}
 } // namespace
 
 class ABLSurfaceTemperatureTest : public ABLMeshTest
@@ -135,6 +144,115 @@ TEST_F(ABLSurfaceTemperatureTest, heat_flux_timetable_exclusive)
             kynema_sgf::ABLWallFunction wall_func(sim()), std::runtime_error);
         pp.remove(key);
     }
+}
+
+TEST_F(ABLSurfaceTemperatureTest, heat_flux_timetable_excludes_temp_table)
+{
+    write_time_table(
+        "abl_heat_flux_exclusive_2.txt", "time\tflux", {0.0_rt, 10.0_rt},
+        {0.05_rt, 0.15_rt});
+    write_time_table(
+        "abl_surf_temp_exclusive.txt", "time\ttemperature", {0.0_rt, 10.0_rt},
+        {300.0_rt, 301.0_rt});
+    populate_parameters();
+    setup_fields();
+    amrex::ParmParse pp("ABL");
+    pp.add("surface_temp_flux_timetable", "abl_heat_flux_exclusive_2.txt");
+    pp.add("surface_temp_timetable", "abl_surf_temp_exclusive.txt");
+    EXPECT_THROW(
+        kynema_sgf::ABLWallFunction wall_func(sim()), std::runtime_error);
+}
+
+// Outside the range of the table the first or the last entry is held
+TEST_F(ABLSurfaceTemperatureTest, heat_flux_timetable_holds_ends)
+{
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    // The time is 0 and then 2.5 s
+    write_time_table(
+        "abl_heat_flux_ends.txt", "time\tflux", {1.0_rt, 2.0_rt},
+        {0.05_rt, 0.15_rt});
+    populate_parameters();
+    {
+        amrex::ParmParse pp("ABL");
+        pp.add("surface_temp_flux_timetable", "abl_heat_flux_ends.txt");
+    }
+    setup_fields();
+
+    kynema_sgf::VelPlaneAveraging vpa(sim(), 2, -1);
+    kynema_sgf::FieldPlaneAveraging tpa(
+        sim().repo().get_field("temperature"), sim().time(), 2, -1);
+    vpa();
+    tpa();
+
+    kynema_sgf::ABLWallFunction wall_func(sim());
+    wall_func.init_log_law_height(0);
+
+    wall_func.update_umean(vpa, tpa);
+    EXPECT_NEAR(wall_func.mo().surf_temp_flux, 0.05_rt, tol);
+
+    advance_one_step();
+    EXPECT_NEAR(sim().time().current_time(), 2.5_rt, tol);
+    wall_func.update_umean(vpa, tpa);
+    EXPECT_NEAR(wall_func.mo().surf_temp_flux, 0.15_rt, tol);
+}
+
+// A table with a malformed row, decreasing times or no header stops the run,
+// for both time tables
+TEST_F(ABLSurfaceTemperatureTest, timetable_rejects_bad_rows)
+{
+    const amrex::Vector<std::string> bad_tables{
+        "time value\n0 .05\n2 x.1\n5 .2\n",
+        "time value\n0 .05\n# noon\n2 .1\n5 .2\n",
+        "time value\n0 .05\n2\n5 .2\n9 .3\n",
+        "time value\n0 .05\n2 .1 7\n5 .2\n",
+        "time value\n0 .05\n5 .2\n2 .1\n",
+        "0 .05\n2 .1\n5 .2\n"};
+    const amrex::Vector<std::string> keys{
+        "surface_temp_flux_timetable", "surface_temp_timetable"};
+    const std::string fname = "abl_bad_table.txt";
+    populate_parameters();
+    setup_fields();
+    for (const auto& key : keys) {
+        amrex::ParmParse pp("ABL");
+        pp.add(key, fname);
+        for (const auto& table : bad_tables) {
+            SCOPED_TRACE(key + ": " + table);
+            write_file(fname, table);
+            EXPECT_THROW(
+                kynema_sgf::ABLWallFunction wall_func(sim()),
+                std::runtime_error);
+        }
+        pp.remove(key);
+    }
+}
+
+// Blank lines, a missing final newline and equal times (a step change) are
+// accepted
+TEST_F(ABLSurfaceTemperatureTest, timetable_accepts_step_and_blank_lines)
+{
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    write_file(
+        "abl_step_table.txt",
+        "time flux\n0 0.05\n\n2.5 0.05\r\n2.5 0.2\n  \n10 0.2");
+    populate_parameters();
+    {
+        amrex::ParmParse pp("ABL");
+        pp.add("surface_temp_flux_timetable", "abl_step_table.txt");
+    }
+    setup_fields();
+
+    kynema_sgf::VelPlaneAveraging vpa(sim(), 2, -1);
+    kynema_sgf::FieldPlaneAveraging tpa(
+        sim().repo().get_field("temperature"), sim().time(), 2, -1);
+    vpa();
+    tpa();
+
+    kynema_sgf::ABLWallFunction wall_func(sim());
+    wall_func.init_log_law_height(0);
+    wall_func.update_umean(vpa, tpa);
+    EXPECT_NEAR(wall_func.mo().surf_temp_flux, 0.05_rt, tol);
 }
 
 // ABL::pre_advance_work calls update_umean and then, with ABLMesoForcingTemp,

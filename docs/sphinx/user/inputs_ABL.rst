@@ -96,17 +96,28 @@ This section is for setting atmospheric boundary layer parameters.
    (in K m/s) to change with time. The file starts with a one-line header,
    followed by one line per entry with the time and the flux; the flux is
    interpolated linearly in time and held at the first or last entry outside
-   the range of the table. This option cannot be combined with
+   the range of the table. The flux is evaluated at the time at the start of
+   each timestep and held over that timestep. This option cannot be combined with
    :input_param:`ABL.surface_temp_flux`, :input_param:`ABL.surface_temp_timetable`
    or :input_param:`ABL.surface_temp_rate`. With ``ABLMesoForcingTemp``, the
    flux of the mesoscale file does not replace the flux of this table.
+
+   The run stops if a line after the header does not hold exactly two numbers,
+   if the times decrease, or if the first line is a data row. Two entries
+   with the same time give a step change. Blank lines are skipped.
+
+   This option cannot be used with ``turbulence.model = KLAxell``: that model
+   and its TKE source ``KransAxell`` use the constant
+   :input_param:`ABL.surface_temp_flux`.
 
 .. input_param:: ABL.surface_temp_timetable
 
    **type:** String, optional
 
    File name of surface temperature time table, allowing the surface temperature
-   to change with time without specifying a surface temperature rate.
+   to change with time without specifying a surface temperature rate. The file
+   has the format of :input_param:`ABL.surface_temp_flux_timetable` and is
+   checked in the same way.
 
 .. input_param:: ABL.surface_temp_rate
 

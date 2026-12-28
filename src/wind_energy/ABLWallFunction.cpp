@@ -10,7 +10,7 @@
 
 #include <cmath>
 #include <fstream>
-#include <limits>
+#include <sstream>
 #include <string>
 
 #include "AMReX_ParmParse.H"
@@ -23,7 +23,29 @@ using namespace amrex::literals;
 namespace kynema_sgf {
 
 namespace {
-// Read a two-column time table (time, value) after a one-line header
+// The numbers of one line of a time table. An entry that is not wholly a
+// number makes the line invalid.
+bool parse_table_line(
+    const std::string& line, amrex::Vector<amrex::Real>& numbers)
+{
+    numbers.clear();
+    std::istringstream iss(line);
+    std::string token;
+    while (iss >> token) {
+        std::istringstream tss(token);
+        amrex::Real val = 0.0_rt;
+        char extra = '\0';
+        if (!(tss >> val) || (tss >> extra)) {
+            return false;
+        }
+        numbers.push_back(val);
+    }
+    return true;
+}
+
+// Read a two-column time table (time, value) after a one-line header. Every
+// line after the header holds exactly two numbers and the times do not
+// decrease; equal times give a step change. Blank lines are skipped.
 void read_time_table(
     const std::string& key,
     const std::string& fname,
@@ -34,12 +56,39 @@ void read_time_table(
     if (!ifh.good()) {
         amrex::Abort("Cannot find " + key + " file: " + fname);
     }
-    ifh.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-    amrex::Real data_time = 0.0_rt;
-    amrex::Real data_value = 0.0_rt;
-    while (ifh >> data_time >> data_value) {
-        times.push_back(data_time);
-        values.push_back(data_value);
+    const std::string where = "ABL." + key + " file " + fname;
+    std::string line;
+    amrex::Vector<amrex::Real> numbers;
+    int lineno = 0;
+    while (std::getline(ifh, line)) {
+        ++lineno;
+        const bool valid = parse_table_line(line, numbers);
+        if (lineno == 1) {
+            // A first line of two numbers is a data row where the header
+            // should be, and would otherwise be dropped without notice
+            if (valid && (numbers.size() == 2)) {
+                amrex::Abort(
+                    where +
+                    ": the first line must be a header, not a data row");
+            }
+            continue;
+        }
+        if (line.find_first_not_of(" \t\r") == std::string::npos) {
+            continue;
+        }
+        if (!valid || (numbers.size() != 2)) {
+            amrex::Abort(
+                where + ": line " + std::to_string(lineno) +
+                " must hold exactly two numbers, the time and the value");
+        }
+        if (!times.empty() && (numbers[0] < times.back())) {
+            amrex::Abort(
+                where + ": the time on line " + std::to_string(lineno) +
+                " is smaller than the time before it; times must not "
+                "decrease");
+        }
+        times.push_back(numbers[0]);
+        values.push_back(numbers[1]);
     }
     if (times.empty()) {
         amrex::Abort(
