@@ -19,6 +19,20 @@ struct ReadInputsOp<TurbineFast, SrcTrait>
 
         auto& tf = data.meta().ext_data;
 
+        std::string force_point_distribution_type{"uniform"};
+        pp.query(
+            "force_point_distribution_type", force_point_distribution_type);
+        if (force_point_distribution_type == "chord_clustered") {
+            tf.force_point_distribution_type = 1;
+        } else if (force_point_distribution_type == "uniform") {
+            tf.force_point_distribution_type = 0;
+        } else {
+            amrex::Abort(
+                "Actuator: Invalid OpenFAST force point distribution type: " +
+                force_point_distribution_type +
+                ". Choose either 'uniform' or 'chord_clustered'.");
+        }
+
         pp.get("openfast_start_time", tf.start_time);
         pp.get("openfast_stop_time", tf.stop_time);
 
