@@ -112,6 +112,51 @@ add fluctuations in the shear stress.
 where, :math:`\langle u_\mathrm{mag} \rangle` is the planar average of
 :math:`u_{\mathrm{mag}} = \sqrt{u^2 + v^2}` at :math:`z_\mathrm{ref}`.
 
+Donelan model
+~~~~~~~~~~~~~
+
+This model is meant for flow over the ocean in strong winds, such as the
+hurricane boundary layer. It is selected with
+``ABL.wall_shear_stress_type = donelan``. The shear stress follows a bulk drag
+law whose drag coefficient grows with the wind speed and levels off above
+25 m/s, after `Donelan et al. (2004) <https://doi.org/10.1029/2004GL019460>`_:
+
+.. math::
+
+   \begin{aligned}
+       \tau_{xz} &= C_d \, u \, u_\mathrm{mag} \\
+       \tau_{yz} &= C_d \, v \, u_\mathrm{mag}
+   \end{aligned}
+
+.. math::
+
+   C_d =
+   \begin{cases}
+       0.001, & \langle u_\mathrm{mag} \rangle \le 5 \\
+       0.001 + 7 \times 10^{-5} \left(\langle u_\mathrm{mag} \rangle - 5\right), & 5 < \langle u_\mathrm{mag} \rangle < 25 \\
+       0.0024, & \langle u_\mathrm{mag} \rangle \ge 25
+   \end{cases}
+
+where :math:`\langle u_\mathrm{mag} \rangle` is the planar average of the
+horizontal wind speed at :math:`z_\mathrm{ref}` in m/s, and :math:`u`,
+:math:`v` and :math:`u_\mathrm{mag}` are the local values in the first cell.
+The drag coefficient is a piecewise-linear fit, and its wind speed is the one at
+:math:`z_\mathrm{ref}` rather than at a fixed height of 10 m.
+
+The surface temperature flux :math:`q` is positive upward, as it is for the
+Monin-Obukhov models. When ``ABL.surface_temp_flux`` is given, :math:`q` is that
+value. When the surface temperature is given instead, a bulk law is used:
+
+.. math:: q = C_k \, \langle u_\mathrm{mag} \rangle \left(\theta_w - \langle \theta \rangle\right), \quad C_k = 0.0012
+
+where :math:`\theta_w` is the surface temperature and
+:math:`\langle \theta \rangle` is the planar average of the temperature at
+:math:`z_\mathrm{ref}`. A surface warmer than the air heats it.
+
+NOTE: With a given surface temperature, the flux in the ABL statistics output is
+the Monin-Obukhov value and not the bulk-law value above. The two have the same
+sign and can differ in size.
+
 Symmetric wall boundary
 ~~~~~~~~~~~~~~~~~~~~~~~
 

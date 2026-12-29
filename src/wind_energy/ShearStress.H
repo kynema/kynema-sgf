@@ -12,7 +12,10 @@ using namespace amrex::literals;
  *   ShearStress contains functions to compute velocity and temperature shear
  * stress wall models the default is the Moeng wall model specifying the wall
  * model is done through the input file using ABL.wall_shear_stress_type options
- * include "constant", "local", "Schumann", and "Moeng"
+ * include "constant", "local", "Schumann", "Moeng" and "Donelan"
+ *
+ *   calc_theta returns the negative of the upward surface temperature flux in
+ * every model.
  */
 
 namespace kynema_sgf {
@@ -206,16 +209,19 @@ struct ShearStressDonelan
         return Cd * v * wspd;
     };
 
+    //! Negative of the upward surface temperature flux, as in the other
+    //! models: ABLTempWallFunc uses it for the wall-normal temperature
+    //! gradient, which is negative above a surface that heats the air.
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE amrex::Real
     calc_theta(amrex::Real /* wspd */, amrex::Real /* theta */) const
     {
         amrex::Real flux = 0.0_rt;
         switch (alg_type) {
         case kynema_sgf::MOData::ThetaCalcType::HEAT_FLUX:
-            flux = temp_flux_surface;
+            flux = -temp_flux_surface;
             break;
         case kynema_sgf::MOData::ThetaCalcType::SURFACE_TEMPERATURE:
-            flux = 0.0012_rt * wspd_mean * (theta_surface - theta_mean);
+            flux = 0.0012_rt * wspd_mean * (theta_mean - theta_surface);
             break;
         }
         return flux;
