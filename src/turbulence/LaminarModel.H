@@ -49,7 +49,7 @@ public:
     void update_mueff(Field& mueff) override;
 
     // Interface to update effective thermal diffusivity
-    void update_alphaeff(Field& alphaeff) override;
+    void update_alphaeff(Field& alphaeff, FieldState fstate) override;
 
     // Interface to update scalar diffusivity based on Schmidt number
     void update_scalar_diff(Field& deff, const std::string& name) override;

@@ -163,7 +163,7 @@ struct TurbulenceOp
         : m_tmodel(tmodel), m_fields(fields)
     {}
 
-    void operator()()
+    void operator()(const FieldState /*fstate*/)
     {
         m_tmodel.update_scalar_diff(m_fields.mueff, m_fields.field.name());
     }

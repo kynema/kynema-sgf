@@ -25,7 +25,7 @@ KsgsM84Src::KsgsM84Src(const CFDSim& sim)
 KsgsM84Src::~KsgsM84Src() = default;
 
 void KsgsM84Src::operator()(
-    const int lev, const FieldState /*fstate*/, amrex::MultiFab& src_term) const
+    const int lev, const FieldState fstate, amrex::MultiFab& src_term) const
 {
     const auto& repo = (this->m_tke).repo();
     const auto geom = repo.mesh().Geom(lev);
@@ -42,7 +42,8 @@ void KsgsM84Src::operator()(
     auto const& shear_prod_arrs = m_shear_prod(lev).const_arrays();
     auto const& buoy_prod_arrs = m_buoy_prod(lev).const_arrays();
     auto const& dissip_arrs = m_dissip(lev).arrays();
-    auto const& tke_arrs = m_tke(lev).const_arrays();
+    const auto& tke = m_tke.state(field_impl::dof_state(fstate));
+    auto const& tke_arrs = tke(lev).const_arrays();
 
     amrex::ParallelFor(
         src_term, amrex::IntVect(0), 1,
@@ -68,7 +69,7 @@ void KsgsM84Src::operator()(
         const auto& bx = mfi.tilebox();
         const auto& src_arr = src_term.array(mfi);
         const auto& dissip_arr = m_dissip(lev).array(mfi);
-        const auto& tke_arr = m_tke(lev).const_array(mfi);
+        const auto& tke_arr = tke(lev).const_array(mfi);
         const auto& tlscale_arr = m_turb_lscale(lev).const_array(mfi);
 
         for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {

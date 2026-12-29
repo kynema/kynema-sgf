@@ -567,4 +567,97 @@ TEST_F(TurbRANSTest, test_1eqKrans_production_per_unit_mass)
     EXPECT_NEAR(err[2], 0.0_rt, tol);
 }
 
+TEST_F(TurbRANSTest, test_1eqKrans_requested_state)
+{
+    // The turbulent viscosity and the thermal diffusivity of KLAxell must be
+    // built from the state that is asked for. The old state gets one set of
+    // values and the new state another: the coefficients of the old state
+    // must equal those of the new state once it holds the same values
+    const amrex::Real Tref = 265.0_rt;
+    amrex::ParmParse("turbulence").add("model", (std::string) "KLAxell");
+    {
+        amrex::ParmParse pp("incflo");
+        pp.addarr("physics", amrex::Vector<std::string>{"ABL"});
+        pp.add("density", 1.2_rt);
+        pp.addarr(
+            "velocity", amrex::Vector<amrex::Real>{8.0_rt, 0.0_rt, 0.0_rt});
+        pp.addarr(
+            "gravity", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, -10.0_rt});
+    }
+    {
+        amrex::ParmParse pp("ABL");
+        const amrex::Vector<amrex::Real> heights{0.0_rt, 100.0_rt, 4000.0_rt};
+        pp.add("surface_temp_rate", 0.0_rt);
+        pp.add("surface_temp_flux", 0.0_rt);
+        pp.add("initial_wind_profile", true);
+        pp.addarr("temperature_heights", heights);
+        pp.addarr("wind_heights", heights);
+        pp.addarr(
+            "temperature_values", amrex::Vector<amrex::Real>{Tref, Tref, Tref});
+        pp.addarr(
+            "u_values", amrex::Vector<amrex::Real>{8.0_rt, 8.0_rt, 8.0_rt});
+        pp.addarr(
+            "v_values", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, 0.0_rt});
+        pp.addarr(
+            "tke_values", amrex::Vector<amrex::Real>{0.1_rt, 0.1_rt, 0.1_rt});
+    }
+    amrex::ParmParse("transport").add("reference_temperature", Tref);
+
+    populate_parameters();
+    initialize_mesh();
+    sim().pde_manager().register_icns();
+    sim().init_physics();
+    sim().create_turbulence_model();
+    auto& tmodel = sim().turbulence_model();
+    tmodel.post_init_actions();
+
+    auto& repo = sim().repo();
+    auto& vel = repo.get_field("velocity");
+    auto& dens = repo.get_field("density");
+    auto& temp = repo.get_field("temperature");
+    auto& tke = repo.get_field("tke");
+    auto& alphaeff = repo.get_field("temperature_mueff");
+    const auto& muturb = repo.get_field("mu_turb");
+    const auto old = kynema_sgf::FieldState::Old;
+    const auto fnew = kynema_sgf::FieldState::New;
+
+    // Old state: more TKE, stable stratification. New state: less TKE, neutral
+    init_strain_field(vel.state(old), 20.0_rt);
+    init_strain_field(vel, 10.0_rt);
+    dens.state(old).setVal(1.2_rt);
+    dens.setVal(1.2_rt);
+    init_linear_z(temp.state(old), Tref, 0.01_rt);
+    init_linear_z(temp, Tref, 0.0_rt);
+    tke.state(old).setVal(0.4_rt);
+    tke.setVal(0.1_rt);
+
+    const auto coefficients = [&](const kynema_sgf::FieldState fstate) {
+        repo.get_field("turb_lscale").setVal(300.0_rt);
+        tmodel.update_turbulent_viscosity(
+            fstate, DiffusionType::Crank_Nicolson);
+        tmodel.update_alphaeff(alphaeff, fstate);
+        return std::array<amrex::Real, 4>{
+            utils::field_min(muturb), utils::field_max(muturb),
+            utils::field_min(alphaeff), utils::field_max(alphaeff)};
+    };
+    const auto from_new = coefficients(fnew);
+    const auto from_old = coefficients(old);
+
+    // Put the old values into the new state and ask for the new state
+    for (auto* field : {&vel, &dens, &temp, &tke}) {
+        kynema_sgf::field_ops::copy(
+            *field, field->state(old), 0, 0, field->num_comp(),
+            field->num_grow());
+    }
+    const auto reference = coefficients(fnew);
+
+    const amrex::Real tol = 1.0e-12_rt;
+    for (int n = 0; n < 4; ++n) {
+        EXPECT_NEAR(from_old[n], reference[n], tol * reference[n]);
+    }
+    // The two states must give different coefficients for this to be a test
+    EXPECT_GT(std::abs(from_new[1] - reference[1]), 0.1_rt * reference[1]);
+    EXPECT_GT(std::abs(from_new[3] - reference[3]), 0.1_rt * reference[3]);
+}
+
 } // namespace kynema_sgf_tests

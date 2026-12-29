@@ -96,7 +96,7 @@ public:
     virtual void update_mueff(Field& mueff) = 0;
 
     // Interface to update effective thermal diffusivity
-    virtual void update_alphaeff(Field& alphaeff) = 0;
+    virtual void update_alphaeff(Field& alphaeff, FieldState fstate) = 0;
 
     // Interface to update scalar diffusivity based on Schmidt number
     virtual void update_scalar_diff(Field& deff, const std::string& name) = 0;

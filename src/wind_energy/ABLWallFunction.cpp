@@ -9,6 +9,9 @@
 #include "src/utilities/linear_interpolation.H"
 
 #include <cmath>
+#include <fstream>
+#include <sstream>
+#include <string>
 
 #include "AMReX_ParmParse.H"
 #include "AMReX_Print.H"
@@ -18,6 +21,82 @@
 using namespace amrex::literals;
 
 namespace kynema_sgf {
+
+namespace {
+// The numbers of one line of a time table. An entry that is not wholly a
+// number makes the line invalid.
+bool parse_table_line(
+    const std::string& line, amrex::Vector<amrex::Real>& numbers)
+{
+    numbers.clear();
+    std::istringstream iss(line);
+    std::string token;
+    while (iss >> token) {
+        std::istringstream tss(token);
+        amrex::Real val = 0.0_rt;
+        char extra = '\0';
+        if (!(tss >> val) || (tss >> extra)) {
+            return false;
+        }
+        numbers.push_back(val);
+    }
+    return true;
+}
+
+// Read a two-column time table (time, value) after a one-line header. Every
+// line after the header holds exactly two numbers and the times do not
+// decrease; equal times give a step change. Blank lines are skipped.
+void read_time_table(
+    const std::string& key,
+    const std::string& fname,
+    amrex::Vector<amrex::Real>& times,
+    amrex::Vector<amrex::Real>& values)
+{
+    std::ifstream ifh(fname, std::ios::in);
+    if (!ifh.good()) {
+        amrex::Abort("Cannot find " + key + " file: " + fname);
+    }
+    const std::string where = "ABL." + key + " file " + fname;
+    std::string line;
+    amrex::Vector<amrex::Real> numbers;
+    int lineno = 0;
+    while (std::getline(ifh, line)) {
+        ++lineno;
+        const bool valid = parse_table_line(line, numbers);
+        if (lineno == 1) {
+            // A first line of two numbers is a data row where the header
+            // should be, and would otherwise be dropped without notice
+            if (valid && (numbers.size() == 2)) {
+                amrex::Abort(
+                    where +
+                    ": the first line must be a header, not a data row");
+            }
+            continue;
+        }
+        if (line.find_first_not_of(" \t\r") == std::string::npos) {
+            continue;
+        }
+        if (!valid || (numbers.size() != 2)) {
+            amrex::Abort(
+                where + ": line " + std::to_string(lineno) +
+                " must hold exactly two numbers, the time and the value");
+        }
+        if (!times.empty() && (numbers[0] < times.back())) {
+            amrex::Abort(
+                where + ": the time on line " + std::to_string(lineno) +
+                " is smaller than the time before it; times must not "
+                "decrease");
+        }
+        times.push_back(numbers[0]);
+        values.push_back(numbers[1]);
+    }
+    if (times.empty()) {
+        amrex::Abort(
+            "ABLWallFunction: " + key +
+            " file has no data rows after the header line: " + fname);
+    }
+}
+} // namespace
 
 ABLWallFunction::ABLWallFunction(const CFDSim& sim)
     : m_sim(sim), m_mesh(sim.mesh())
@@ -75,7 +154,28 @@ ABLWallFunction::ABLWallFunction(const CFDSim& sim)
     m_wall_pos = m_sim.mesh().Geom(0).ProbLo(m_direction);
     pp.query("wall_position", m_wall_pos);
 
-    if (pp.contains("surface_temp_flux")) {
+    // The heat flux time table replaces the other surface temperature
+    // boundary conditions
+    if (pp.contains("surface_temp_flux_timetable") &&
+        (pp.contains("surface_temp_flux") ||
+         pp.contains("surface_temp_timetable") ||
+         pp.contains("surface_temp_rate"))) {
+        amrex::Abort(
+            "ABLWallFunction: surface_temp_flux_timetable cannot be combined "
+            "with surface_temp_flux, surface_temp_timetable or "
+            "surface_temp_rate");
+    }
+
+    if (pp.contains("surface_temp_flux_timetable")) {
+        pp.get("surface_temp_flux_timetable", m_surf_temp_flux_timetable);
+        m_tempflux_table = true;
+        amrex::Print() << "ABLWallFunction: Surface temperature flux time "
+                          "table mode is selected."
+                       << '\n';
+        read_time_table(
+            "surface_temp_flux_timetable", m_surf_temp_flux_timetable,
+            m_surf_temp_flux_time, m_surf_temp_flux_value);
+    } else if (pp.contains("surface_temp_flux")) {
         pp.query("surface_temp_flux", m_mo.surf_temp_flux);
         amrex::Print()
             << "ABLWallFunction: Surface temperature flux mode is selected."
@@ -88,20 +188,9 @@ ABLWallFunction::ABLWallFunction(const CFDSim& sim)
                           "mode is selected."
                        << '\n';
         if (!m_surf_temp_timetable.empty()) {
-            std::ifstream ifh(m_surf_temp_timetable, std::ios::in);
-            if (!ifh.good()) {
-                amrex::Abort(
-                    "Cannot find surface_temp_timetable file: " +
-                    m_surf_temp_timetable);
-            }
-            amrex::Real data_time;
-            amrex::Real data_value;
-            ifh.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-            while (ifh >> data_time) {
-                ifh >> data_value;
-                m_surf_temp_time.push_back(data_time);
-                m_surf_temp_value.push_back(data_value);
-            }
+            read_time_table(
+                "surface_temp_timetable", m_surf_temp_timetable,
+                m_surf_temp_time, m_surf_temp_value);
         }
     } else if (pp.contains("surface_temp_rate")) {
         m_tempflux = false;
@@ -166,6 +255,13 @@ void ABLWallFunction::update_umean(
 {
     const auto& time = m_sim.time();
 
+    if (m_tempflux_table) {
+        m_mo.surf_temp_flux = kynema_sgf::interp::linear(
+            m_surf_temp_flux_time, m_surf_temp_flux_value, time.current_time());
+        amrex::Print() << "Current surface temperature flux: "
+                       << m_mo.surf_temp_flux << " K-m/s" << '\n';
+    }
+
     if (!m_tempflux) {
         if (!m_temp_table) {
             m_mo.surf_temp =
@@ -209,10 +305,11 @@ void ABLWallFunction::update_tflux(const amrex::Real tflux)
 {
     // The flux of the mesoscale file applies only to a constant surface heat
     // flux. With a surface temperature (surface_temp_rate or
-    // surface_temp_timetable), update_umean has already set the flux of this
-    // step; overwriting it here would only change the reported flux (ABLStats
-    // Q).
-    if (m_tempflux) {
+    // surface_temp_timetable) or a flux time table
+    // (surface_temp_flux_timetable), update_umean has already set the flux of
+    // this step; overwriting it here would discard the table value or change
+    // the reported flux (ABLStats Q).
+    if (m_tempflux && !m_tempflux_table) {
         m_mo.surf_temp_flux = tflux;
         amrex::Print() << "Current surface temperature flux: " << tflux
                        << " K-m/s" << '\n';

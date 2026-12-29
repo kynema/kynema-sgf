@@ -36,7 +36,7 @@ public:
     update_turbulent_viscosity(FieldState fstate, const IndexSelector& idxOp);
 
     // Update the effective thermal diffusivity field
-    void update_alphaeff(Field& alphaeff) override;
+    void update_alphaeff(Field& alphaeff, FieldState fstate) override;
 
     // Return model coefficients dictionary
     [[nodiscard]] TurbulenceModel::CoeffsDictType model_coeffs() const override;
@@ -64,7 +64,6 @@ private:
     const Field& m_vel;
     const Field& m_temperature;
     const Field& m_rho;
-    FieldPlaneAveraging m_pa_temp;
     amrex::Vector<amrex::Real> m_gravity{0.0_rt, 0.0_rt, -9.81_rt};
 
     std::unique_ptr<ScratchField> m_gradVel;

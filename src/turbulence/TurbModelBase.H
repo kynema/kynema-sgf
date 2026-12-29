@@ -135,7 +135,7 @@ public:
      *
      *  \alpha_\mathrm{eff} = \alpha + \alpha_t
      */
-    void update_alphaeff(Field& alphaeff) override
+    void update_alphaeff(Field& alphaeff, const FieldState /*fstate*/) override
     {
         turb_base_impl::alpha_update(alphaeff, this->m_mu_turb, this->m_transport);
     }

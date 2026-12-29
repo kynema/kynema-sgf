@@ -22,7 +22,6 @@ AMD<Transport>::AMD(CFDSim& sim)
     , m_vel(sim.repo().get_field("velocity"))
     , m_temperature(sim.repo().get_field("temperature"))
     , m_rho(sim.repo().get_field("density"))
-    , m_pa_temp(m_temperature, sim.time(), m_normal_dir, -1, true)
 {
     {
         amrex::ParmParse pp("incflo");
@@ -76,11 +75,14 @@ void AMD<Transport>::update_turbulent_viscosity(
     fvm::gradient(*m_gradT, temp);
     auto& gradVel = *m_gradVel;
     auto& gradT = *m_gradT;
-    m_pa_temp(); // compute the current plane average
-    const auto& tpa_deriv = m_pa_temp.line_deriv();
+    // Plane average of the temperature in the requested state
+    FieldPlaneAveraging pa_temp(
+        temp, this->m_sim.time(), m_normal_dir, -1, true);
+    pa_temp();
+    const auto& tpa_deriv = pa_temp.line_deriv();
     amrex::Vector<amrex::Real> tpa_coord(tpa_deriv.size(), 0.0_rt);
-    for (int i = 0; i < m_pa_temp.ncell_line(); ++i) {
-        tpa_coord[i] = m_pa_temp.xlo() + ((0.5_rt + i) * m_pa_temp.dx());
+    for (int i = 0; i < pa_temp.ncell_line(); ++i) {
+        tpa_coord[i] = pa_temp.xlo() + ((0.5_rt + i) * pa_temp.dx());
     }
     amrex::Gpu::DeviceVector<amrex::Real> tpa_deriv_d(tpa_deriv.size(), 0.0_rt);
     amrex::Gpu::DeviceVector<amrex::Real> tpa_coord_d(tpa_coord.size(), 0.0_rt);
@@ -131,7 +133,7 @@ void AMD<Transport>::update_turbulent_viscosity(
 
 // Update the effective thermal diffusivity field
 template <typename Transport>
-void AMD<Transport>::update_alphaeff(Field& alphaeff)
+void AMD<Transport>::update_alphaeff(Field& alphaeff, const FieldState fstate)
 {
 
     BL_PROFILE("kynema-sgf::" + this->identifier() + "::update_alphaeff");
@@ -140,8 +142,9 @@ void AMD<Transport>::update_alphaeff(Field& alphaeff)
     const auto& geom_vec = repo.mesh().Geom();
     const amrex::Real C_poincare = m_C;
 
-    fvm::gradient(*m_gradVel, m_vel);
-    fvm::gradient(*m_gradT, m_temperature);
+    fvm::gradient(*m_gradVel, m_vel.state(fstate));
+    fvm::gradient(*m_gradT, m_temperature.state(fstate));
+    const auto& den = m_rho.state(fstate);
     auto& gradVel = *m_gradVel;
     auto& gradT = *m_gradT;
 
@@ -152,7 +155,7 @@ void AMD<Transport>::update_alphaeff(Field& alphaeff)
         const auto& dx = geom.CellSizeArray();
         const auto& gradVel_arrs = gradVel(lev).const_arrays();
         const auto& gradT_arrs = gradT(lev).const_arrays();
-        const auto& rho_arrs = m_rho(lev).const_arrays();
+        const auto& rho_arrs = den(lev).const_arrays();
         const auto& alpha_arrs = alphaeff(lev).arrays();
         amrex::ParallelFor(
             alphaeff(lev), [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
