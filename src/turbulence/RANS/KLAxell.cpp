@@ -73,7 +73,7 @@ void KLAxell<Transport>::parse_model_coeffs()
     // Pr_t = (1 + 0.193 Rt) / (1 + 0.0302 Rt); these keys were read and
     // never used
     for (const std::string key : {"Cmu_prime", "prandtl"}) {
-        if (pp.contains(key.c_str())) {
+        if (pp.contains(key)) {
             amrex::Abort(
                 coeffs_dict + "." + key +
                 " is not used by KLAxell: C_mu' and the turbulent Prandtl "

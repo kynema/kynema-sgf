@@ -1,3 +1,4 @@
+#include <limits>
 #include "AMReX_Orientation.H"
 #include "AMReX_Gpu.H"
 #include "src/equation_systems/tke/source_terms/KransAxell.H"
@@ -317,14 +318,17 @@ void KransAxell::operator()(
     // applies the same source; both together give -2 (k - k_ref) / dt, which
     // does not decay.
     if (m_horizontal_sponge) {
-        const amrex::Real start_east = probhi[0] - m_sponge_distance_east;
-        const amrex::Real start_west = problo[0] - m_sponge_distance_west;
-        const amrex::Real start_north = probhi[1] - m_sponge_distance_north;
-        const amrex::Real start_south = problo[1] - m_sponge_distance_south;
-        const bool sponge_east = m_sponge_east;
-        const bool sponge_west = m_sponge_west;
-        const bool sponge_south = m_sponge_south;
-        const bool sponge_north = m_sponge_north;
+        // A side without a sponge gets a limit that no cell centre reaches
+        constexpr amrex::Real no_limit =
+            std::numeric_limits<amrex::Real>::max();
+        const amrex::Real start_east =
+            m_sponge_east ? probhi[0] - m_sponge_distance_east : no_limit;
+        const amrex::Real start_west =
+            m_sponge_west ? problo[0] - m_sponge_distance_west : -no_limit;
+        const amrex::Real start_north =
+            m_sponge_north ? probhi[1] - m_sponge_distance_north : no_limit;
+        const amrex::Real start_south =
+            m_sponge_south ? problo[1] - m_sponge_distance_south : -no_limit;
         // The vertical sponge measures its height from the terrain
         const auto terrain_height_arrs =
             has_terrain
@@ -346,10 +350,8 @@ void KransAxell::operator()(
                 if (z_vertical_sponge > sponge_start) {
                     return;
                 }
-                const bool in_sponge = (sponge_west && (x < start_west)) ||
-                                       (sponge_east && (x > start_east)) ||
-                                       (sponge_south && (y < start_south)) ||
-                                       (sponge_north && (y > start_north));
+                const bool in_sponge = (x < start_west) || (x > start_east) ||
+                                       (y < start_south) || (y > start_north);
                 if (!in_sponge) {
                     return;
                 }
