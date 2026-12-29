@@ -199,7 +199,7 @@ protected:
         icns_eq.compute_mueff(kynema_sgf::FieldState::New);
 
         // Advance states (important for wall model)
-        pde_mgr.advance_states();
+        pde_mgr.rotate_state_history();
         // Compute diffusion term to use BCs (wall model)
         icns_eq.compute_diffusion_term(kynema_sgf::FieldState::New);
 

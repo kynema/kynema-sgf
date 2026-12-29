@@ -19,6 +19,10 @@ your system. The main dependencies are listed below:
 
 #. `CMake <https://cmake.org/>`_ -- Configure and build the code
 
+#. `nlohmann-json <https://github.com/nlohmann/json>`_ version 3.11 or newer,
+   used to exchange data with other Kynema modules. Set ``nlohmann_json_DIR`` to
+   the directory of its CMake package if it is not on ``CMAKE_PREFIX_PATH``.
+
 #. `Python <https://python.org>`_ A recent version of python
 
 **Optional dependencies**
@@ -105,6 +109,13 @@ Dependencies
 .. cmakeval:: KYNEMA_SGF_ENABLE_OPENFAST
 
    Enable OpenFAST coupling. Default: OFF
+
+.. cmakeval:: KYNEMA_SGF_ENABLE_TIOGA
+
+   Build the external Tioga bridge required by Kynema Driver. Standalone SGF
+   does not need it. Requires ``KYNEMA_SGF_ENABLE_MPI=ON``. Set ``TIOGA_DIR``
+   to Tioga's installed CMake package directory if it is not on
+   ``CMAKE_PREFIX_PATH``. Default: OFF
 
 .. cmakeval:: KYNEMA_SGF_OPENFAST_VERSION
 

@@ -408,13 +408,13 @@ std::unique_ptr<IntScratchField> FieldRepo::create_int_scratch_field_on_host(
     return create_int_scratch_field_on_host(
         "int_scratch_field_host", ncomp, nghost, floc);
 }
-void FieldRepo::advance_states()
+void FieldRepo::rotate_state_history()
 {
     for (auto& it : m_field_vec) {
         if (it->field_state() != FieldState::New) {
             continue;
         }
-        it->advance_states();
+        it->rotate_state_history();
     }
 }
 

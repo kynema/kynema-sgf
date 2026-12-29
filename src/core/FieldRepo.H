@@ -320,8 +320,8 @@ public:
     std::unique_ptr<IntScratchField> create_int_scratch_field_on_host(
         int ncomp = 1, int nghost = 0, FieldLoc floc = FieldLoc::CELL) const;
 
-    // Advance all fields with more than one timestate to the new timestep
-    void advance_states();
+    // Rotate the state history of all fields with more than one time state
+    void rotate_state_history();
 
     // Return a reference to the underlying AMR mesh instance
     const amrex::AmrCore& mesh() const { return m_mesh; }

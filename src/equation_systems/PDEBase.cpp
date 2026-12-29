@@ -81,15 +81,15 @@ int PDEMgr::num_ghost_state() const
     return m_use_godunov ? fvm::Godunov::nghost_state : fvm::MOL::nghost_state;
 }
 
-void PDEMgr::advance_states()
+void PDEMgr::rotate_state_history()
 {
     if (m_constant_density) {
-        m_sim.repo().get_field("density").advance_states();
+        m_sim.repo().get_field("density").rotate_state_history();
     }
 
-    icns().fields().field.advance_states();
+    icns().fields().field.rotate_state_history();
     for (auto& eqn : scalar_eqns()) {
-        eqn->fields().field.advance_states();
+        eqn->fields().field.rotate_state_history();
     }
 }
 
@@ -122,7 +122,7 @@ void PDEMgr::prepare_boundaries()
         nph_field.fillphysbc(nph_time);
     }
     for (auto& eqn : scalar_eqns()) {
-        eqn->fields().field.advance_states();
+        eqn->fields().field.rotate_state_history();
         if (m_sim.repo().field_exists(
                 eqn->fields().field.base_name(), FieldState::NPH)) {
             auto& nph_field = eqn->fields().field.state(FieldState::NPH);

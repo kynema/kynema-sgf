@@ -90,7 +90,8 @@ void Laminar<Transport>::update_mueff(Field& mueff)
 }
 
 template <typename Transport>
-void Laminar<Transport>::update_alphaeff(Field& alphaeff)
+void Laminar<Transport>::update_alphaeff(
+    Field& alphaeff, const FieldState /*fstate*/)
 {
     laminar_alpha_update(alphaeff, *this, this->m_transport);
 }

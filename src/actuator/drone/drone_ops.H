@@ -8,6 +8,13 @@
 namespace kynema_sgf::actuator::ops {
 
 template <>
+struct LoadAccuracyTraits<Drone>
+{
+    static constexpr LoadAccuracy default_accuracy = LoadAccuracy::mixed;
+    static constexpr bool has_mixed = true;
+};
+
+template <>
 struct ReadInputsOp<Drone, ActSrcDrone>
 {
     void operator()(Drone::DataType& data, const utils::ActParser& pp);
@@ -40,7 +47,12 @@ struct PrescribeModelMotionOp<Drone, ActSrcDrone>
 template <>
 struct ComputeLoadsOp<Drone, ActSrcDrone>
 {
+    // Loads at the time of the sampled fluid velocity, with the kinematics at
+    // that time
     void operator()(Drone::DataType& data);
+
+    // Vehicle force and moment from the rotor loads
+    static void total_loads(Drone::DataType& data);
 };
 
 template <>
@@ -95,6 +107,8 @@ public:
     explicit ActSrcOp(Drone::DataType& data) : m_data(data) {}
     void initialize();
     void setup_op();
+    // Rotor histories, in rotor order
+    amrex::Vector<LoadHistory*> load_histories();
     void
     operator()(int lev, const amrex::MFIter& mfi, const amrex::Geometry& geom);
 

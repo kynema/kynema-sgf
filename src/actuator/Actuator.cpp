@@ -56,6 +56,11 @@ void Actuator::pre_init_actions()
                        << '\n';
     }
 
+    // Load accuracy of every actuator, else the model default;
+    // Actuator.<type> and Actuator.<label> override
+    std::string load_accuracy;
+    pp.query("load_accuracy", load_accuracy);
+
     int cnt_turbfast = 0;
     for (int i = 0; i < nturbines; ++i) {
         const std::string& tname = labels[i];
@@ -76,6 +81,19 @@ void Actuator::pre_init_actions()
         utils::ActParser inp(default_prefix, prefix);
 
         obj->read_inputs(inp);
+        std::string accuracy = load_accuracy;
+        inp.query("load_accuracy", accuracy);
+        auto& info = obj->info();
+        info.load_accuracy = accuracy.empty()
+                                 ? obj->default_load_accuracy()
+                                 : load_accuracy_from_string(accuracy);
+        if ((info.load_accuracy == LoadAccuracy::mixed) &&
+            !obj->has_mixed_load_accuracy()) {
+            amrex::Abort(
+                "Actuator " + tname + " (" + type +
+                "): load_accuracy = mixed needs prescribed actuator motion "
+                "(wings, sectors, drones); use first or second");
+        }
         m_actuators.emplace_back(std::move(obj));
     }
     // Necessary condition only; allocate_ext_turbines checks each rank
@@ -111,6 +129,22 @@ void Actuator::post_init_actions()
         act->init_actuator_source();
     }
 
+    // Loads of the step before the checkpoint, for the load prediction
+    auto& io = m_sim.io_manager();
+    if (io.is_restart()) {
+        for (auto& act : m_actuators) {
+            if (act->info().is_root_proc &&
+                !act->read_load_history(io.restart_file())) {
+                amrex::OutStream()
+                    << "\nWARNING: Actuator " << act->info().label
+                    << ": the checkpoint " << io.restart_file()
+                    << " has no load history for this actuator. The first "
+                       "step runs without load prediction.\n";
+            }
+            act->broadcast_load_history();
+        }
+    }
+
     // Fill same-level velocity ghost cells before the first sample (initial
     // solution of a new external turbine). Coarse-fine, non-periodic and
     // density ghosts come later (fillpatch_state_fields in
@@ -127,7 +161,18 @@ void Actuator::post_init_actions()
     sample_fields();
     update_actuator_data_from_particles();
     prescribe_actuator_motion();
-    compute_actuator_loads();
+    // Prescribed motion: the loads with the first step's kinematics, as in
+    // pre_advance_work. The load history and the structure start in the
+    // first step.
+    for (auto& ac : m_actuators) {
+        if (ac->info().actuator_in_proc) {
+            if (ac->has_mixed_load_accuracy()) {
+                ac->predict_loads();
+            } else {
+                ac->compute_loads();
+            }
+        }
+    }
     communicate_actuator_data();
     accumulate_actuator_source_terms_for_fluid();
     prepare_outputs();
@@ -164,18 +209,18 @@ void Actuator::post_regrid_actions()
 
     setup_particle_container();
 
-    m_new_in_proc.assign(m_actuators.size(), false);
-    int any_new = 0;
-    for (size_t i = 0; i < m_actuators.size(); ++i) {
+    const int nact = static_cast<int>(m_actuators.size());
+    m_new_in_proc.assign(nact, false);
+    m_joined.assign(nact, 0);
+    for (int i = 0; i < nact; ++i) {
         m_new_in_proc[i] =
             !was_in_proc[i] && m_actuators[i]->info().actuator_in_proc;
-        if (m_new_in_proc[i]) {
-            any_new = 1;
-        }
+        m_joined[i] = m_new_in_proc[i] ? 1 : 0;
     }
-    amrex::ParallelDescriptor::ReduceIntMax(any_new);
-    if (any_new == 0) {
+    amrex::ParallelDescriptor::ReduceIntMax(m_joined.data(), nact);
+    if (std::ranges::none_of(m_joined, [](const int j) { return j != 0; })) {
         m_new_in_proc.clear();
+        m_joined.clear();
     }
 }
 
@@ -216,6 +261,13 @@ void Actuator::pre_advance_work()
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::pre_advance_work");
 
+    // Load history of ranks that joined an actuator: that of the root
+    for (int i = 0; i < static_cast<int>(m_joined.size()); ++i) {
+        if (m_joined[i] != 0) {
+            m_actuators[i]->broadcast_load_history();
+        }
+    }
+
     if (!m_loads_current) {
         m_container->reset_container();
         update_actuator_and_container_positions(m_sim.time().current_time());
@@ -227,6 +279,7 @@ void Actuator::pre_advance_work()
     }
     m_loads_current = false;
     m_new_in_proc.clear();
+    m_joined.clear();
 
     prescribe_actuator_motion();
     predict_actuator_loads();
@@ -236,19 +289,12 @@ void Actuator::pre_advance_work()
     communicate_turbine_io();
 }
 
-/* After the fluid step t^n -> t^{n+1}: outputs, then sampling and loads at
- *  t^{n+1}
+/* After the fluid step t^n -> t^{n+1}: sampling and loads at t^{n+1}, then
+ *  outputs, which hold the state at t^{n+1}
  */
 void Actuator::post_advance_work()
 {
     BL_PROFILE("kynema-sgf::actuator::Actuator::post_advance_work");
-
-    const int iproc = amrex::ParallelDescriptor::MyProc();
-    for (auto& ac : m_actuators) {
-        if (ac->info().root_proc == iproc) {
-            ac->write_outputs();
-        }
-    }
 
     // Checkpoint state from before the load computation (redone on restart)
     for (auto& ac : m_actuators) {
@@ -261,6 +307,13 @@ void Actuator::post_advance_work()
     update_actuator_data_from_particles();
     compute_actuator_loads();
     m_loads_current = true;
+
+    const int iproc = amrex::ParallelDescriptor::MyProc();
+    for (auto& ac : m_actuators) {
+        if (ac->info().root_proc == iproc) {
+            ac->write_outputs();
+        }
+    }
 }
 
 void Actuator::communicate_turbine_io()
@@ -338,20 +391,27 @@ void Actuator::setup_particle_container()
  *  See Actuator::update_actuator_and_container_positions
  */
 void Actuator::update_actuator_and_container_positions(
-    const amrex::Real sample_time)
+    const amrex::Real sample_time, const bool coupled_only)
 {
     BL_PROFILE(
         "kynema-sgf::actuator::Actuator::update_actuator_and_container_"
         "positions");
-    for (auto& ac : m_actuators) {
-        ac->info().sample_time = sample_time;
+    const auto skip = [&](const int i) {
+        return coupled_only && (m_actuators[i]->coupled_points() == nullptr);
+    };
+    for (int i = 0; i < num_actuators(); ++i) {
+        if (!skip(i)) {
+            m_actuators[i]->info().sample_time = sample_time;
+        }
     }
     auto& pinfo = m_container->m_data;
     for (int i = 0, ic = 0; i < pinfo.num_objects; ++i) {
         const auto ig = pinfo.global_id[i];
-        auto vpos =
-            ::kynema_sgf::utils::slice(pinfo.position, ic, pinfo.num_pts[i]);
-        m_actuators[ig]->update_positions(vpos);
+        if (!skip(ig)) {
+            auto vpos = ::kynema_sgf::utils::slice(
+                pinfo.position, ic, pinfo.num_pts[i]);
+            m_actuators[ig]->update_positions(vpos);
+        }
         ic += pinfo.num_pts[i];
     }
     m_container->update_positions();
@@ -374,7 +434,7 @@ void Actuator::sample_fields()
  *
  *  See Actuator::sample_fields
  */
-void Actuator::update_actuator_data_from_particles()
+void Actuator::update_actuator_data_from_particles(const bool coupled_only)
 {
     BL_PROFILE(
         "kynema-sgf::actuator::Actuator::update_actuator_data_from_"
@@ -389,9 +449,100 @@ void Actuator::update_actuator_data_from_particles()
         const auto density =
             ::kynema_sgf::utils::slice(pinfo.density, ic, pinfo.num_pts[i]);
 
-        m_actuators[ig]->update_fields(vel, density);
+        if (!coupled_only || (m_actuators[ig]->coupled_points() != nullptr)) {
+            m_actuators[ig]->update_fields(vel, density);
+        }
         ic += pinfo.num_pts[i];
     }
+    broadcast_coupled_samples();
+}
+
+void Actuator::broadcast_coupled_samples()
+{
+    for (auto& ac : m_actuators) {
+        auto* points = ac->coupled_points();
+        if (points == nullptr) {
+            continue;
+        }
+        constexpr int nreal = (2 * AMREX_SPACEDIM) + 1;
+        amrex::Vector<amrex::Real> buf(
+            static_cast<size_t>(points->num_pts) * nreal);
+        const int root = ac->info().root_proc;
+        if (ac->info().is_root_proc) {
+            auto it = buf.begin();
+            for (int i = 0; i < points->num_pts; ++i) {
+                it = std::copy_n(points->sample_pos[i].data(), 3, it);
+                it = std::copy_n(points->sample_vel[i].data(), 3, it);
+                *it++ = points->sample_density[i];
+            }
+        }
+        amrex::ParallelDescriptor::Bcast(
+            buf.data(), static_cast<int>(buf.size()), root);
+        const auto* ptr = buf.data();
+        for (int i = 0; i < points->num_pts; ++i, ptr += nreal) {
+            points->sample_pos[i] = vs::Vector{ptr[0], ptr[1], ptr[2]};
+            points->sample_vel[i] = vs::Vector{ptr[3], ptr[4], ptr[5]};
+            points->sample_density[i] = ptr[6];
+        }
+        points->sample_time = ac->info().sample_time;
+        points->has_sample = points->has_positions();
+    }
+}
+
+std::vector<ActuatorModel*> Actuator::coupled_actuators() const
+{
+    std::vector<ActuatorModel*> coupled;
+    for (const auto& ac : m_actuators) {
+        if (ac->coupled_points() != nullptr) {
+            coupled.push_back(ac.get());
+        }
+    }
+    return coupled;
+}
+
+void Actuator::update_initial_source()
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::update_initial_source");
+    const auto coupled = coupled_actuators();
+    if (coupled.empty()) {
+        return;
+    }
+    for (auto* ac : coupled) {
+        if (ac->info().actuator_in_proc) {
+            ac->prescribe_model_motion();
+            ac->compute_loads();
+        }
+    }
+    accumulate_actuator_source_terms_for_fluid();
+}
+
+void Actuator::update_coupled_source()
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::update_coupled_source");
+    const auto coupled = coupled_actuators();
+    if (coupled.empty()) {
+        return;
+    }
+    for (auto* ac : coupled) {
+        if (ac->info().actuator_in_proc) {
+            ac->prescribe_model_motion();
+            ac->predict_loads();
+        }
+    }
+    // Other source ops would take the last positions for the old ones
+    accumulate_actuator_source_terms_for_fluid(true);
+}
+
+void Actuator::sample_coupled_actuators(const amrex::Real sample_time)
+{
+    BL_PROFILE("kynema-sgf::actuator::Actuator::sample_coupled_actuators");
+    if (coupled_actuators().empty()) {
+        return;
+    }
+    m_container->reset_container();
+    update_actuator_and_container_positions(sample_time, true);
+    sample_fields();
+    update_actuator_data_from_particles(true);
 }
 
 void Actuator::prescribe_actuator_motion()
@@ -444,14 +595,16 @@ void Actuator::communicate_actuator_data()
     }
 }
 
-void Actuator::accumulate_actuator_source_terms_for_fluid()
+void Actuator::accumulate_actuator_source_terms_for_fluid(
+    const bool coupled_only)
 {
     BL_PROFILE(
         "kynema-sgf::actuator::Actuator::accumulate_actuator_source_terms_for_"
         "fluid");
 
     for (auto& ac : m_actuators) {
-        if (ac->info().actuator_in_proc) {
+        if (ac->info().actuator_in_proc &&
+            (!coupled_only || (ac->coupled_points() != nullptr))) {
             ac->prepare_source_term_data();
         }
     }

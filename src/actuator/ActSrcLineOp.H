@@ -5,6 +5,7 @@
 #include "src/actuator/actuator_types.H"
 #include "src/actuator/actuator_ops.H"
 #include "src/actuator/actuator_utils.H"
+#include "src/actuator/load_prediction.H"
 #include "src/core/FieldRepo.H"
 
 using namespace amrex::literals;
@@ -26,6 +27,9 @@ private:
 
     bool m_init_old{false};
 
+    LoadHistory m_loads;
+    VecList m_fluid_force;
+
     void copy_to_device();
 
 public:
@@ -37,6 +41,8 @@ public:
     void initialize();
 
     void setup_op() { copy_to_device(); }
+
+    amrex::Vector<LoadHistory*> load_histories() { return {&m_loads}; }
 
     void
     operator()(int lev, const amrex::MFIter& mfi, const amrex::Geometry& geom);
@@ -59,7 +65,12 @@ void ActSrcOp<ActTrait, ActSrcLine>::copy_to_device()
     const auto& grid = m_data.grid();
 
     // Populate old positions before new positions are updated
-    if (m_init_old) {
+    if (!grid.pos_old.empty()) {
+        amrex::Gpu::copy(
+            amrex::Gpu::hostToDevice, grid.pos_old.begin(), grid.pos_old.end(),
+            m_pos_old.begin());
+        m_init_old = true;
+    } else if (m_init_old) {
         amrex::Gpu::copy(
             amrex::Gpu::deviceToDevice, m_pos.begin(), m_pos.end(),
             m_pos_old.begin());
@@ -68,9 +79,10 @@ void ActSrcOp<ActTrait, ActSrcLine>::copy_to_device()
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.pos.begin(), grid.pos.end(),
         m_pos.begin());
+    const auto& force =
+        *fluid_force(m_data, m_loads, grid.force, m_fluid_force);
     amrex::Gpu::copy(
-        amrex::Gpu::hostToDevice, grid.force.begin(), grid.force.end(),
-        m_force.begin());
+        amrex::Gpu::hostToDevice, force.begin(), force.end(), m_force.begin());
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.epsilon.begin(), grid.epsilon.end(),
         m_epsilon.begin());

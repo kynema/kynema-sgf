@@ -301,9 +301,9 @@ bool incflo::regrid_and_update()
  *
  *  Performs any necessary I/O before advancing to next timestep
  */
-void incflo::post_advance_work()
+void incflo::finalize_time_step()
 {
-    BL_PROFILE("kynema-sgf::incflo::post_advance_work");
+    BL_PROFILE("kynema-sgf::incflo::finalize_time_step");
 
     m_sim.turbulence_model().post_advance_work();
 
@@ -345,16 +345,17 @@ void incflo::Evolve()
         const auto time0 =
             static_cast<amrex::Real>(amrex::ParallelDescriptor::second());
 
-        regrid_and_update();
-
         if (m_prescribe_vel) {
-            pre_advance_stage2();
+            // The timestep size depends on the velocity prescribed by the
+            // pre-advance work, so that work comes first
+            regrid_and_update();
+            prepare_solution_exchange();
             compute_prescribe_dt();
-            pre_advance_stage1();
+            predict_inputs();
         } else {
-            compute_dt();
-            pre_advance_stage1();
-            pre_advance_stage2();
+            set_inputs();
+            predict_inputs();
+            prepare_solution_exchange();
         }
 
         const auto time1 =
@@ -363,13 +364,13 @@ void incflo::Evolve()
         for (int fixed_point_iteration = 0;
              fixed_point_iteration < m_fixed_point_iterations;
              ++fixed_point_iteration) {
-            do_advance(fixed_point_iteration);
+            advance_states(fixed_point_iteration);
         }
 
         amrex::Print() << '\n';
         const auto time2 =
             static_cast<amrex::Real>(amrex::ParallelDescriptor::second());
-        post_advance_work();
+        finalize_time_step();
         const auto time3 =
             static_cast<amrex::Real>(amrex::ParallelDescriptor::second());
 
@@ -415,7 +416,7 @@ void incflo::Evolve()
     m_sim.post_manager().final_output();
 }
 
-void incflo::do_advance(const int fixed_point_iteration)
+void incflo::advance_states(const int fixed_point_iteration)
 {
     if (m_sim.has_overset()) {
         m_ovst_ops.pre_advance_work();

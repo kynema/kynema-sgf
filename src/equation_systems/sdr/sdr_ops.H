@@ -18,7 +18,7 @@ struct TurbulenceOp<SDR>
         : m_tmodel(tmodel), m_fields(fields)
     {}
 
-    void operator()()
+    void operator()(const FieldState /*fstate*/)
     {
         auto& mueff = m_fields.mueff;
         m_tmodel.update_scalar_diff(mueff, SDR::var_name());

@@ -168,15 +168,22 @@ protected:
         return sector;
     }
 
-    // Set the sampled velocities and compute the loads
+    // Set the sampled velocities and compute the loads of the step (else at
+    // the sample time)
     static void compute_loads_with_velocity(
-        SectorModel& sector, ::kynema_sgf::actuator::VecList vel)
+        SectorModel& sector,
+        ::kynema_sgf::actuator::VecList vel,
+        const bool step = true)
     {
         ::kynema_sgf::actuator::RealList density(vel.size(), 1.0_rt);
         const auto vel_slice = ::kynema_sgf::utils::slice(vel, 0);
         const auto density_slice = ::kynema_sgf::utils::slice(density, 0);
         sector.update_fields(vel_slice, density_slice);
-        sector.compute_loads();
+        if (step) {
+            sector.predict_loads();
+        } else {
+            sector.compute_loads();
+        }
     }
 
     // Check the swirl correction with a nonzero sample-to-midpoint rotation:
@@ -423,15 +430,23 @@ TEST_F(ActuatorSectorTest, prescribed_motion_prepares_load_kinematics)
         }
     }
 
-    sector.compute_loads();
+    sector.predict_loads();
     EXPECT_EQ(meta.theta_counts, counts);
-    auto force = kynema_sgf::vs::Vector::zero();
+    auto projected = kynema_sgf::vs::Vector::zero();
     for (int i = 0; i < static_cast<int>(positions.size()); ++i) {
-        force = force + grid.force[i];
+        projected = projected + grid.force[i];
         for (int n = 0; n < AMREX_SPACEDIM; ++n) {
             EXPECT_EQ(grid.pos[i][n], positions[i][n]);
         }
     }
+    // Integrated force at the load evaluation: the sum of the section forces
+    auto force = kynema_sgf::vs::Vector::zero();
+    for (int ib = 0; ib < meta.num_blades; ++ib) {
+        for (int ir = 0; ir < nr; ++ir) {
+            force = force + meta.blade_force[(ib * nr) + ir] * meta.dr[ir];
+        }
+    }
+    EXPECT_GT(kynema_sgf::vs::mag(projected), 0.0_rt);
     for (int i = 0; i < static_cast<int>(sample_positions.size()); ++i) {
         for (int n = 0; n < AMREX_SPACEDIM; ++n) {
             EXPECT_EQ(grid.vel_pos[i][n], sample_positions[i][n]);
@@ -486,6 +501,44 @@ TEST_F(ActuatorSectorTest, sampling_records_start_of_step_pose)
             }
         }
     }
+    remove_file(m_afname);
+}
+
+// Loads outside the step (outputs, first step): with the kinematics at the
+// sample time; those of the step come back with predict_loads
+TEST_F(ActuatorSectorTest, compute_loads_uses_sample_time_kinematics)
+{
+    auto sector = stepped_sector(
+        2500.0_rt, amrex::Vector<amrex::Real>{0.0_rt, 300.0_rt, -200.0_rt},
+        false);
+    const auto& meta = sector->meta();
+    const auto ts = sector->info().sample_time;
+    constexpr auto tol = kynema_sgf::constants::TIGHT_TOL;
+    const auto az_step = meta.load_azimuth;
+    const auto omega_step = meta.load_omega;
+
+    compute_loads_with_velocity(
+        *sector,
+        ::kynema_sgf::actuator::VecList(
+            sector->grid().vel_pos.size(),
+            kynema_sgf::vs::Vector{10.0_rt, 0.0_rt, 0.0_rt}),
+        false);
+    EXPECT_NEAR(
+        meta.load_azimuth, meta.rotor_motion->azimuth(meta.rotor_index, ts),
+        tol);
+    EXPECT_NEAR(
+        meta.load_omega, meta.rotor_motion->omega(meta.rotor_index, ts), tol);
+    const auto orient = meta.body_motion->orientation(ts);
+    for (int n = 0; n < 9; ++n) {
+        EXPECT_NEAR(meta.load_orientation[n], orient[n], tol);
+    }
+    EXPECT_GT(std::abs(meta.load_azimuth - az_step), 1.0_rt);
+
+    // The step's load kinematics again after prescribing the motion
+    sector->prescribe_model_motion();
+    sector->predict_loads();
+    EXPECT_NEAR(meta.load_azimuth, az_step, tol);
+    EXPECT_NEAR(meta.load_omega, omega_step, tol);
     remove_file(m_afname);
 }
 

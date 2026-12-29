@@ -205,7 +205,7 @@ protected:
         mphase.set_density_via_vof();
 
         // Advance states (new -> old)
-        sim().pde_manager().advance_states();
+        sim().pde_manager().rotate_state_history();
 
         // Perform pre-advection step to get MAC velocity field (should be
         // uniform)

@@ -129,8 +129,9 @@ public:
     // Register a new PDE instance and return its reference
     PDEBase& register_transport_pde(const std::string& pde_name);
 
-    // Advance states for all registered PDEs at the beginning of a timestep
-    void advance_states();
+    // Rotate the state history of all registered PDEs at the beginning of a
+    // timestep
+    void rotate_state_history();
 
     // Prepare boundaries for registered PDEs at the beginning of a timestep:
     // -- intended for when boundaries rely on intermediate time states (nph)

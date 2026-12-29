@@ -282,6 +282,7 @@ void InitDataOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
     auto& meta = data.meta();
     int total_points = 0;
     for (auto& rotor : meta.rotors) {
+        rotor->data.info().load_accuracy = data.info().load_accuracy;
         InitDataOp<ActuatorSector, ActSrcSector>()(rotor->data);
         total_points += static_cast<int>(rotor->data.grid().vel_pos.size());
     }
@@ -332,23 +333,33 @@ void PrescribeModelMotionOp<Drone, ActSrcDrone>::operator()(
 
 void PredictLoadsOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
 {
-    ComputeLoadsOp<Drone, ActSrcDrone>()(data);
+    for (auto& rotor : data.meta().rotors) {
+        PredictLoadsOp<ActuatorSector, ActSrcSector>()(rotor->data);
+    }
+    ComputeLoadsOp<Drone, ActSrcDrone>::total_loads(data);
 }
 
 void ComputeLoadsOp<Drone, ActSrcDrone>::operator()(Drone::DataType& data)
+{
+    for (auto& rotor : data.meta().rotors) {
+        ComputeLoadsOp<ActuatorSector, ActSrcSector>()(rotor->data);
+    }
+    total_loads(data);
+}
+
+void ComputeLoadsOp<Drone, ActSrcDrone>::total_loads(Drone::DataType& data)
 {
     auto& meta = data.meta();
     meta.total_force = vs::Vector::zero();
     meta.total_moment = vs::Vector::zero();
     for (auto& rotor : meta.rotors) {
-        ComputeLoadsOp<ActuatorSector, ActSrcSector>()(rotor->data);
         const auto& rotor_meta = rotor->data.meta();
         // Sector forces act on the fluid; report equal-and-opposite vehicle
-        // load.
+        // load. Rotor arm from the vehicle center at the load evaluation.
+        const auto arm = rotor_meta.load_orientation & rotor_meta.body_offset;
         meta.total_force = meta.total_force - rotor_meta.integrated_force;
-        meta.total_moment =
-            meta.total_moment - rotor_meta.integrated_moment -
-            ((rotor_meta.center - meta.center) ^ rotor_meta.integrated_force);
+        meta.total_moment = meta.total_moment - rotor_meta.integrated_moment -
+                            (arm ^ rotor_meta.integrated_force);
     }
 }
 
@@ -380,6 +391,17 @@ void ActSrcOp<Drone, ActSrcDrone>::setup_op()
     for (auto& rotor : m_data.meta().rotors) {
         rotor->source.setup_op();
     }
+}
+
+amrex::Vector<LoadHistory*> ActSrcOp<Drone, ActSrcDrone>::load_histories()
+{
+    amrex::Vector<LoadHistory*> histories;
+    for (auto& rotor : m_data.meta().rotors) {
+        for (auto* hist : rotor->source.load_histories()) {
+            histories.push_back(hist);
+        }
+    }
+    return histories;
 }
 
 void ActSrcOp<Drone, ActSrcDrone>::operator()(

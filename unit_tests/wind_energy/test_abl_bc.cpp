@@ -129,7 +129,7 @@ TEST_F(ABLMeshTest, abl_local_wall_model)
     }
 
     // Advance states to prepare for time step
-    pde_mgr.advance_states();
+    pde_mgr.rotate_state_history();
 
     // Initialize icns pde
     auto& icns_eq = pde_mgr.icns();
@@ -233,7 +233,7 @@ TEST_F(ABLMeshTest, abl_donelan_wall_model)
     }
 
     // Advance states to prepare for time step
-    pde_mgr.advance_states();
+    pde_mgr.rotate_state_history();
 
     // Initialize icns pde
     auto& icns_eq = pde_mgr.icns();
