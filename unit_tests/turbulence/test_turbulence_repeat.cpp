@@ -38,10 +38,14 @@ void set_fields(kynema_sgf::FieldRepo& repo)
                     wavenumber * (static_cast<amrex::Real>(j) + 0.5_rt);
                 const amrex::Real z =
                     wavenumber * (static_cast<amrex::Real>(k) + 0.5_rt);
-                vel[nbx](i, j, k, 0) =
-                    1.0_rt + (0.3_rt * std::sin(y) * std::cos(z));
+                // The last terms of u and w give a vertical gradient of w,
+                // balanced by the horizontal divergence
+                vel[nbx](i, j, k, 0) = 1.0_rt +
+                                       (0.3_rt * std::sin(y) * std::cos(z)) +
+                                       (0.2_rt * std::cos(x) * std::sin(z));
                 vel[nbx](i, j, k, 1) = 0.2_rt * std::sin(z);
-                vel[nbx](i, j, k, 2) = 0.1_rt * std::sin(x);
+                vel[nbx](i, j, k, 2) = (0.1_rt * std::sin(x)) -
+                                       (0.2_rt * std::sin(x) * std::cos(z));
                 temp[nbx](i, j, k) =
                     300.0_rt + std::sin(z) + (0.5_rt * std::cos(x));
                 if (has_tke) {
