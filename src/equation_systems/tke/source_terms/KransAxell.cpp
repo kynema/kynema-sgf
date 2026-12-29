@@ -110,10 +110,11 @@ KransAxell::~KransAxell() = default;
 void KransAxell::operator()(
     const int lev, const FieldState fstate, amrex::MultiFab& src_term) const
 {
-    if (!m_ref_theta_scratch) {
-        m_ref_theta_scratch = m_sim.repo().create_scratch_field(1, 0);
-    }
-    m_transport.ref_theta_fill(lev, (*m_ref_theta_scratch)(lev));
+    // Built on the grids of this call: a field kept from an earlier call
+    // would keep the old grids after a regrid
+    amrex::MultiFab ref_theta(
+        src_term.boxArray(), src_term.DistributionMap(), 1, 0);
+    m_transport.ref_theta_fill(lev, ref_theta);
     amrex::Gpu::streamSynchronize();
 
     const auto& geom = m_mesh.Geom(lev);
@@ -149,7 +150,7 @@ void KransAxell::operator()(
     auto const& dissip_arrs = m_dissip(lev).arrays();
     auto const& tke_arrs =
         m_tke.state(field_impl::dof_state(fstate))(lev).const_arrays();
-    auto const& ref_theta_arrs = (*m_ref_theta_scratch)(lev).const_arrays();
+    auto const& ref_theta_arrs = ref_theta.const_arrays();
 
     // Main kernel
     amrex::ParallelFor(
@@ -166,15 +167,18 @@ void KransAxell::operator()(
             amrex::Real bcforcing = 0;
             const amrex::Real z = problo[2] + ((k + 0.5_rt) * dx[2]);
             if (k == 0) {
+                // Heights above the wall at prob_lo[2]: zwall for the first
+                // cell, 3 zwall for the cell above it
+                const amrex::Real zwall = 0.5_rt * dx[2];
                 const amrex::Real ux = vel(i, j, k + 1, 0);
                 const amrex::Real uy = vel(i, j, k + 1, 1);
                 const amrex::Real m = std::sqrt((ux * ux) + (uy * uy));
                 const amrex::Real ustar =
-                    m * kappa / (std::log(3.0_rt * z / z0) - psi_m);
+                    m * kappa / (std::log(3.0_rt * zwall / z0) - psi_m);
                 const amrex::Real T0 = ref_theta_arr(i, j, k);
                 const amrex::Real hf = std::abs(gravity[2]) / T0 * heat_flux;
                 const amrex::Real rans_b = amrex::max<amrex::Real>(hf, 0.0_rt) *
-                                           kappa * z / utils::powi(Cmu, 3);
+                                           kappa * zwall / utils::powi(Cmu, 3);
                 const amrex::Real tke_exact = std::pow(
                     (ustar * ustar * ustar / (Cmu * Cmu * Cmu)) + rans_b,
                     2.0_rt / 3.0_rt);
@@ -353,6 +357,7 @@ void KransAxell::operator()(
                 });
         }
     }
+    // ref_theta is freed on return; the kernels above read it
     amrex::Gpu::streamSynchronize();
 }
 

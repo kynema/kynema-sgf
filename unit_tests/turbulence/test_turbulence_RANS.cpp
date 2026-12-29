@@ -779,4 +779,91 @@ TEST_F(TurbRANSTest, test_1eqKrans_shared_cmu_kappa)
     }
 }
 
+// The flat-ground length scale and the wall value of k are measured from
+// prob_lo[2], not from z = 0
+TEST_F(TurbRANSTest, test_1eqKrans_wall_distance_problo)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    const amrex::Real zlo = 100.0_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    populate_parameters();
+    {
+        amrex::ParmParse pp("geometry");
+        pp.addarr("prob_lo", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, zlo});
+        pp.addarr(
+            "prob_hi",
+            amrex::Vector<amrex::Real>{1024.0_rt, 1024.0_rt, zlo + 1024.0_rt});
+    }
+    initialize_mesh();
+    ASSERT_EQ(mesh().Geom(0).ProbLo(2), zlo);
+    const amrex::Real tke_val = 0.1_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real dt = 0.5_rt;
+    sim().time().delta_t() = dt;
+    auto& src = repo.declare_field("src_problo", 1, 0, 1);
+    src.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans(sim());
+    krans(0, kynema_sgf::FieldState::New, src(0));
+
+    const amrex::Real kappa = 0.41_rt;
+    const amrex::Real dz = mesh().Geom(0).CellSize(2);
+    const auto& tlscale = repo.get_field("turb_lscale");
+    for (int k = 0; k < 4; ++k) {
+        const amrex::Real l = neutral_lscale(kappa, (k + 0.5_rt) * dz);
+        EXPECT_NEAR(
+            utils::field_probe(tlscale, 0, 5, 5, k), l, klaxell_rtol * l);
+    }
+
+    // First cell: production - dissipation + (k_wall - k) / (5 dt), with
+    // k_wall = u*^2 / Cmu^2 and u* from the cell above at 3 dz / 2
+    const amrex::Real Cmu = 0.556_rt;
+    const amrex::Real z0 = 0.1_rt;
+    const auto& vel = repo.get_field("velocity");
+    const amrex::Real ux = utils::field_probe(vel, 0, 5, 5, 1, 0);
+    const amrex::Real uy = utils::field_probe(vel, 0, 5, 5, 1, 1);
+    const amrex::Real ustar =
+        std::sqrt((ux * ux) + (uy * uy)) * kappa / std::log(1.5_rt * dz / z0);
+    const amrex::Real k_wall = ustar * ustar / (Cmu * Cmu);
+    const amrex::Real expected =
+        utils::field_probe(repo.get_field("shear_prod"), 0, 5, 5, 0) +
+        utils::field_probe(repo.get_field("buoy_prod"), 0, 5, 5, 0) -
+        utils::field_probe(repo.get_field("dissipation"), 0, 5, 5, 0) +
+        ((k_wall - tke_val) / (5.0_rt * dt));
+    EXPECT_NEAR(
+        utils::field_probe(src, 0, 5, 5, 0), expected,
+        klaxell_rtol * std::abs(expected));
+}
+
+// k = 0 in a stratified, non-neutral run: Rt was 0/0 and mu_t NaN. Checks
+// mu_t, the production terms and the thermal diffusivity.
+TEST_F(TurbRANSTest, test_1eqKrans_zero_tke_stratified)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    // Non-neutral, so the neutral switch does not set Rt = 0
+    amrex::ParmParse("ABL").add("surface_temp_flux", -0.05_rt);
+    populate_parameters();
+    initialize_mesh();
+    // Stable gradient, so N^2 > 0 and the Rt = (k / eps)^2 N^2 branch runs
+    setup_klaxell(sim(), rho0, 0.0_rt, 0.01_rt);
+    auto& tmodel = sim().turbulence_model();
+    tmodel.update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    auto& repo = sim().repo();
+    EXPECT_FALSE(repo.get_field("mu_turb")(0).contains_nan());
+    EXPECT_FALSE(repo.get_field("buoy_prod")(0).contains_nan());
+    EXPECT_FALSE(repo.get_field("shear_prod")(0).contains_nan());
+    EXPECT_FALSE(repo.get_field("turb_lscale")(0).contains_nan());
+    EXPECT_EQ(utils::field_max(repo.get_field("mu_turb")), 0.0_rt);
+    // The thermal diffusivity, with l > 0 as left by an earlier step
+    repo.get_field("turb_lscale").setVal(10.0_rt);
+    auto& alphaeff = repo.get_field("temperature_mueff");
+    alphaeff.setVal(0.0_rt);
+    tmodel.update_alphaeff(alphaeff, kynema_sgf::FieldState::New);
+    EXPECT_FALSE(alphaeff(0).contains_nan());
+}
+
 } // namespace kynema_sgf_tests
