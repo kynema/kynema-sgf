@@ -1,3 +1,4 @@
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -120,7 +121,8 @@ void init_linear_profiles_valid(
  */
 TEST_F(ABLMeshTest, abl_stats_init_averages_two_levels)
 {
-    constexpr amrex::Real tol = 1.0e-10_rt;
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
     const std::string meso_file{"abl_stats_init_meso_forcing.nc"};
 
     populate_parameters();
