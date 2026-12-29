@@ -61,6 +61,9 @@ public:
     // Compute height of capping inversion
     void compute_zi();
 
+    // Height of the capping inversion above the bottom of the domain
+    [[nodiscard]] amrex::Real zi() const { return m_zi; }
+
     // Return vel plane averaging instance
     const VelPlaneAveraging& vel_profile() const override
     {

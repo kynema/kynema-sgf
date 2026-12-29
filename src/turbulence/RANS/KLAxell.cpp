@@ -33,6 +33,14 @@ KLAxell<Transport>::KLAxell(CFDSim& sim)
     }
     {
         amrex::ParmParse pp("ABL");
+        // KLAxell and its TKE source KransAxell use one constant surface
+        // heat flux
+        if (pp.contains("surface_temp_flux_timetable")) {
+            amrex::Abort(
+                "KLAxell: ABL.surface_temp_flux_timetable cannot be used with "
+                "the KLAxell turbulence model, which needs the constant "
+                "ABL.surface_temp_flux");
+        }
         pp.get("surface_temp_flux", m_surf_flux);
         pp.query("meso_sponge_start", m_meso_sponge_start);
     }

@@ -48,6 +48,7 @@ void ABLMesoForcingMom::mean_velocity_init(const ABLMesoscaleInput& ncfile)
     m_meso_ht.resize(num_meso_ht);
     m_err_U.resize(num_meso_ht);
     m_err_V.resize(num_meso_ht);
+    m_forcing_ht = ncfile.meso_heights();
 
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, ncfile.meso_heights().begin(),
@@ -75,6 +76,7 @@ void ABLMesoForcingMom::mean_velocity_init(
     std::copy(
         vavg.line_centroids().begin(), vavg.line_centroids().end(),
         m_zht.begin());
+    m_forcing_ht = vavg.line_centroids();
 
     m_meso_u_vals.resize(num_meso_ht);
     m_meso_v_vals.resize(num_meso_ht);
@@ -173,9 +175,9 @@ void ABLMesoForcingMom::mean_velocity_heights(
             ezP_V[i] = 0.0_rt;
 
             for (int ih = 0; ih < m_nht; ih++) {
-                ezP_U[i] = ezP_U[i] + (error_U[ih] * m_W[i] *
+                ezP_U[i] = ezP_U[i] + (error_U[ih] * m_W[ih] *
                                        utils::powi(m_zht[ih] * m_scaleFact, i));
-                ezP_V[i] = ezP_V[i] + (error_V[ih] * m_W[i] *
+                ezP_V[i] = ezP_V[i] + (error_V[ih] * m_W[ih] *
                                        utils::powi(m_zht[ih] * m_scaleFact, i));
             }
         }

@@ -20,6 +20,8 @@ namespace kynema_sgf_tests {
 
 namespace {
 amrex::Real bottom_row_mean_u(kynema_sgf::Field& ow_vel, amrex::Real x_max);
+amrex::Real max_surface_displacement(
+    kynema_sgf::Field& levelset, amrex::Real x_lo, amrex::Real x_hi);
 } // namespace
 
 class OceanWavesOpTest : public MeshTest
@@ -160,6 +162,47 @@ protected:
         }
         oceanwaves.post_init_actions();
         return bottom_row_mean_u(repo.get_field("ow_velocity"), 2.0_rt);
+    }
+
+    // Linear waves with an outlet relaxation zone (generation zone 0 to 2 m,
+    // outlet zone 6 to 8 m); returns the largest initial displacement of the
+    // interface from the zero sea level in the bulk, 3 m < x < 5 m.
+    // initialize_wave_field is left unset when the argument is negative
+    amrex::Real outlet_zone_bulk_displacement(const int initialize_wave_field)
+    {
+        populate_parameters();
+        {
+            amrex::ParmParse pp("OceanWaves");
+            pp.add("label", (std::string) "lin_ow");
+            amrex::ParmParse ppow("OceanWaves.lin_ow");
+            ppow.add("type", (std::string) "LinearWaves");
+            ppow.add("wave_height", 0.05_rt);
+            ppow.add("wave_length", 1.0_rt);
+            ppow.add("water_depth", 1.0_rt);
+            ppow.add("relax_zone_gen_length", 2.0_rt);
+            ppow.add("relax_zone_out_length", 2.0_rt);
+            if (initialize_wave_field >= 0) {
+                ppow.add("initialize_wave_field", initialize_wave_field != 0);
+            }
+        }
+        {
+            amrex::ParmParse pp("time");
+            pp.add("fixed_dt", 0.1_rt);
+        }
+        initialize_mesh();
+        auto& pde_mgr = sim().pde_manager();
+        pde_mgr.register_icns();
+        sim().init_physics();
+        sim().init_field_boundaries();
+        auto& oceanwaves =
+            sim().physics_manager().get<kynema_sgf::ocean_waves::OceanWaves>();
+        oceanwaves.pre_init_actions();
+        auto& repo = sim().repo();
+        for (int lev = 0; lev < repo.num_active_levels(); ++lev) {
+            oceanwaves.initialize_fields(lev, mesh().Geom(lev));
+        }
+        return max_surface_displacement(
+            repo.get_field("levelset"), 3.0_rt, 5.0_rt);
     }
 };
 
@@ -790,6 +833,40 @@ bottom_row_mean_u(kynema_sgf::Field& ow_vel, const amrex::Real x_max)
     return sum / count;
 }
 
+// Largest |levelset + z| over valid cells with x_lo < x < x_hi: the distance
+// of the initial interface from z = 0
+amrex::Real max_surface_displacement(
+    kynema_sgf::Field& levelset, const amrex::Real x_lo, const amrex::Real x_hi)
+{
+    amrex::Real disp = 0.0_rt;
+    const auto& geom = levelset.repo().mesh().Geom();
+    for (int lev = 0; lev < levelset.repo().num_active_levels(); ++lev) {
+        const auto problo = geom[lev].ProbLoArray();
+        const auto dx = geom[lev].CellSizeArray();
+        disp = std::max(
+            disp, amrex::ReduceMax(
+                      levelset(lev), 0,
+                      [=] AMREX_GPU_HOST_DEVICE(
+                          amrex::Box const& bx,
+                          amrex::Array4<amrex::Real const> const& phi)
+                          -> amrex::Real {
+                          amrex::Real d0 = 0.0_rt;
+                          amrex::Loop(bx, [=, &d0](int i, int j, int k) {
+                              const amrex::Real x =
+                                  problo[0] + ((i + 0.5_rt) * dx[0]);
+                              const amrex::Real z =
+                                  problo[2] + ((k + 0.5_rt) * dx[2]);
+                              if (x > x_lo && x < x_hi) {
+                                  d0 = std::max(d0, std::abs(phi(i, j, k) + z));
+                              }
+                          });
+                          return d0;
+                      }));
+    }
+    amrex::ParallelDescriptor::ReduceRealMax(disp);
+    return disp;
+}
+
 } // namespace
 
 TEST_F(OceanWavesOpTest, relaxation_zone)
@@ -1182,6 +1259,24 @@ TEST_F(OceanWavesOpTest, linear_zero_mass_transport_off)
     // zero_mass_transport = false: no mean current
     const amrex::Real mean_u = linear_target_bottom_mean_u(0);
     EXPECT_NEAR(mean_u, 0.0_rt, 1.0e-10_rt);
+}
+
+TEST_F(OceanWavesOpTest, outlet_zone_initializes_waves_by_default)
+{
+    // An outlet zone turns on the initial wave field unless told otherwise
+    EXPECT_GT(outlet_zone_bulk_displacement(-1), 1.0e-2_rt);
+}
+
+TEST_F(OceanWavesOpTest, outlet_zone_initialize_wave_field_on)
+{
+    EXPECT_GT(outlet_zone_bulk_displacement(1), 1.0e-2_rt);
+}
+
+TEST_F(OceanWavesOpTest, outlet_zone_from_rest)
+{
+    // initialize_wave_field = false is honored with an outlet zone: flat
+    // interface between the generation and outlet zones
+    EXPECT_NEAR(outlet_zone_bulk_displacement(0), 0.0_rt, 1.0e-6_rt);
 }
 
 } // namespace kynema_sgf_tests

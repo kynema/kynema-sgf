@@ -45,6 +45,7 @@ void ABLMesoForcingTemp::mean_temperature_init(const ABLMesoscaleInput& ncfile)
     m_meso_theta_vals.resize(num_meso_ht);
     m_meso_ht.resize(num_meso_ht);
     m_err_Theta.resize(num_meso_ht);
+    m_forcing_ht = ncfile.meso_heights();
 
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, ncfile.meso_heights().begin(),
@@ -70,6 +71,7 @@ void ABLMesoForcingTemp::mean_temperature_init(
     std::copy(
         tavg.line_centroids().begin(), tavg.line_centroids().end(),
         m_zht.begin());
+    m_forcing_ht = tavg.line_centroids();
 
     m_meso_theta_vals.resize(num_meso_ht);
     m_meso_ht.resize(num_meso_ht);
