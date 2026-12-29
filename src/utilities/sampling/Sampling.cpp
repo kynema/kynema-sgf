@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <iomanip>
+#include <limits>
 #include <memory>
 #include <utility>
 
@@ -446,7 +448,13 @@ void Sampling::write_info_file(const std::string& fname)
     }
 
     // YAML formatting
-    fh << "time: " << std::setprecision(6) << m_sim.time().new_time() << '\n';
+    // Write the time with enough digits to recover the exact value: 6
+    // significant figures limits the time resolution to 0.01 at t >= 1000
+    const auto default_precision = fh.precision();
+    fh << "time: "
+       << std::setprecision(std::numeric_limits<amrex::Real>::max_digits10)
+       << m_sim.time().new_time() << '\n';
+    fh << std::setprecision(static_cast<int>(default_precision));
     fh << "samplers:" << '\n';
     for (int i = 0; i < m_samplers.size(); ++i) {
         fh << " - index: " << i << '\n';
