@@ -32,7 +32,7 @@ KransAxell::KransAxell(const CFDSim& sim)
     if (pp.contains("Cmu")) {
         amrex::Real abl_cmu = m_Cmu;
         pp.get("Cmu", abl_cmu);
-        if (abl_cmu != m_Cmu) {
+        if (!constants::is_close(abl_cmu, m_Cmu)) {
             amrex::Abort(
                 "KransAxell: ABL.Cmu differs from KLAxell_coeffs.Cmu. "
                 "KransAxell takes C_mu from KLAxell_coeffs.Cmu; remove "
