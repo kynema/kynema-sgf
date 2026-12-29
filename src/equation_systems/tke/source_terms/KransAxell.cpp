@@ -25,9 +25,20 @@ KransAxell::KransAxell(const CFDSim& sim)
     , m_transport(sim.transport_model())
 {
     AMREX_ALWAYS_ASSERT(sim.turbulence_model().model_name() == "KLAxell");
-    auto coeffs = sim.turbulence_model().model_coeffs();
+    // Dissipation and the wall value of k use the C_mu of the eddy viscosity
+    const auto coeffs = sim.turbulence_model().model_coeffs();
+    m_Cmu = coeffs.at("Cmu");
     amrex::ParmParse pp("ABL");
-    pp.query("Cmu", m_Cmu);
+    if (pp.contains("Cmu")) {
+        amrex::Real abl_cmu = m_Cmu;
+        pp.get("Cmu", abl_cmu);
+        if (abl_cmu != m_Cmu) {
+            amrex::Abort(
+                "KransAxell: ABL.Cmu differs from KLAxell_coeffs.Cmu. "
+                "KransAxell takes C_mu from KLAxell_coeffs.Cmu; remove "
+                "ABL.Cmu or set both to the same value.");
+        }
+    }
     pp.query("kappa", m_kappa);
     pp.query("surface_roughness_z0", m_z0);
     pp.query("surface_temp_flux", m_heat_flux);
@@ -68,6 +79,13 @@ KransAxell::KransAxell(const CFDSim& sim)
     if (icns::drag_forcing_ib_method() == icns::IBMethod::StairStep) {
         icns::query_stair_step_param(
             "bc_forcing_time_factor", m_forcing_time_factor);
+    }
+    // The wall relaxation (k_wall - k) / (factor dt) is explicit: below 1 it
+    // overshoots in one step or grows over the two passes of MOL
+    if (!(m_forcing_time_factor >= 1.0_rt)) {
+        amrex::Abort(
+            "KransAxell: DragForcing.stair_step.bc_forcing_time_factor must "
+            "be >= 1");
     }
     pp_drag.query("sponge_west", m_sponge_west);
     pp_drag.query("sponge_east", m_sponge_east);

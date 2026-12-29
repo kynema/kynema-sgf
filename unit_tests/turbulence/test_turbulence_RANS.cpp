@@ -1,8 +1,11 @@
 #include <array>
+#include <fstream>
+#include <limits>
 #include "gtest/gtest.h"
 #include "ks_test_utils/MeshTest.H"
 #include "src/core/field_ops.H"
 #include "src/turbulence/TurbulenceModel.H"
+#include "src/equation_systems/tke/source_terms/KransAxell.H"
 #include "ks_test_utils/test_utils.H"
 #include "src/utilities/constants.H"
 #include "src/utilities/math_ops.H"
@@ -658,6 +661,122 @@ TEST_F(TurbRANSTest, test_1eqKrans_requested_state)
     // The two states must give different coefficients for this to be a test
     EXPECT_GT(std::abs(from_new[1] - reference[1]), 0.1_rt * reference[1]);
     EXPECT_GT(std::abs(from_new[3] - reference[3]), 0.1_rt * reference[3]);
+}
+
+namespace {
+// Relative tolerance for values that the code and the test compute along
+// different paths
+constexpr amrex::Real klaxell_rtol =
+    std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+
+// Neutral KLAxell inputs of test_1eqKrans_setup_calc, plus the 1-D RANS
+// profile that the KransAxell source needs (k = 0.1 at every height)
+void add_klaxell_inputs(
+    const amrex::Real Tref, const amrex::Real gravz, const amrex::Real rho0)
+{
+    const std::string rans_file = "rans_1d_klaxell_test.info";
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::ofstream os(rans_file);
+        os << "0 8 0 0 0.1\n";
+        os << "500 8 0 0 0.1\n";
+        os << "4000 8 0 0 0.1\n";
+    }
+    amrex::ParallelDescriptor::Barrier();
+    amrex::ParmParse("turbulence").add("model", (std::string) "KLAxell");
+    {
+        amrex::ParmParse pp("incflo");
+        pp.addarr("physics", amrex::Vector<std::string>{"ABL"});
+        pp.add("density", rho0);
+        pp.addarr(
+            "velocity", amrex::Vector<amrex::Real>{8.0_rt, 0.0_rt, 0.0_rt});
+        pp.addarr(
+            "gravity", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, -gravz});
+    }
+    {
+        amrex::ParmParse pp("ABL");
+        const amrex::Vector<amrex::Real> heights{0.0_rt, 100.0_rt, 4000.0_rt};
+        pp.add("surface_temp_rate", 0.0_rt);
+        pp.add("surface_temp_flux", 0.0_rt);
+        pp.add("initial_wind_profile", true);
+        pp.addarr("temperature_heights", heights);
+        pp.addarr("wind_heights", heights);
+        pp.addarr(
+            "temperature_values", amrex::Vector<amrex::Real>{Tref, Tref, Tref});
+        pp.addarr(
+            "u_values", amrex::Vector<amrex::Real>{8.0_rt, 8.0_rt, 8.0_rt});
+        pp.addarr(
+            "v_values", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, 0.0_rt});
+        pp.addarr(
+            "tke_values", amrex::Vector<amrex::Real>{0.1_rt, 0.1_rt, 0.1_rt});
+        pp.add("rans_1dprofile_file", rans_file);
+    }
+    amrex::ParmParse("transport").add("reference_temperature", Tref);
+}
+
+// Set up KLAxell after the inputs are in ParmParse and the mesh exists
+void setup_klaxell(
+    kynema_sgf::CFDSim& sim,
+    const amrex::Real rho0,
+    const amrex::Real tke_val,
+    const amrex::Real tgrad)
+{
+    sim.pde_manager().register_icns();
+    sim.init_physics();
+    // The KransAxell source reads the reference temperature from it
+    sim.create_transport_model();
+    sim.create_turbulence_model();
+    sim.turbulence_model().post_init_actions();
+    auto& repo = sim.repo();
+    init_strain_field(repo.get_field("velocity"), 0.01_rt);
+    repo.get_field("density").setVal(rho0);
+    init_temperature_field(repo.get_field("temperature"), tgrad);
+    repo.get_field("turb_lscale").setVal(10.0_rt);
+    repo.get_field("tke").setVal(tke_val);
+}
+
+amrex::Real neutral_lscale(const amrex::Real kappa, const amrex::Real z)
+{
+    const amrex::Real lambda = 30.0_rt;
+    return (lambda * kappa * z) / (lambda + (kappa * z));
+}
+} // namespace
+
+// KransAxell builds the dissipation from KLAxell_coeffs.Cmu, and KLAxell
+// builds its length scale from ABL.kappa. Before, KransAxell used ABL.Cmu
+// (default 0.556) and KLAxell a fixed kappa = 0.41.
+TEST_F(TurbRANSTest, test_1eqKrans_shared_cmu_kappa)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    const amrex::Real Cmu = 0.5_rt;
+    const amrex::Real kappa = 0.4_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    amrex::ParmParse("KLAxell_coeffs").add("Cmu", Cmu);
+    amrex::ParmParse("ABL").add("kappa", kappa);
+    populate_parameters();
+    initialize_mesh();
+    const amrex::Real tke_val = 0.1_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    sim().time().delta_t() = 0.5_rt;
+    auto& src = repo.declare_field("src_cmu", 1, 0, 1);
+    src.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans(sim());
+    krans(0, kynema_sgf::FieldState::New, src(0));
+
+    const auto& tlscale = repo.get_field("turb_lscale");
+    const auto& dissip = repo.get_field("dissipation");
+    const amrex::Real dz = sim().mesh().Geom(0).CellSize(2);
+    for (int k = 1; k < 64; k += 9) {
+        const amrex::Real l = neutral_lscale(kappa, (k + 0.5_rt) * dz);
+        EXPECT_NEAR(
+            utils::field_probe(tlscale, 0, 5, 5, k), l, klaxell_rtol * l);
+        const amrex::Real eps = Cmu * Cmu * Cmu * std::pow(tke_val, 1.5_rt) /
+                                (l + kynema_sgf::constants::EPS);
+        EXPECT_NEAR(
+            utils::field_probe(dissip, 0, 5, 5, k), eps, klaxell_rtol * eps);
+    }
 }
 
 } // namespace kynema_sgf_tests
