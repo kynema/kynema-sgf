@@ -866,4 +866,58 @@ TEST_F(TurbRANSTest, test_1eqKrans_zero_tke_stratified)
     EXPECT_FALSE(alphaeff(0).contains_nan());
 }
 
+// ABL.horizontal_sponge_tke on flat ground: k is set to the profile value in
+// one step inside the east sponge and unchanged outside. Before, the sponge
+// ran only with terrain.
+TEST_F(TurbRANSTest, test_1eqKrans_flat_horizontal_sponge)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    populate_parameters();
+    initialize_mesh();
+    const amrex::Real tke_val = 0.3_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real dt = 0.5_rt;
+    sim().time().delta_t() = dt;
+
+    auto& src_off = repo.declare_field("src_sponge_off", 1, 0, 1);
+    auto& src_on = repo.declare_field("src_sponge_on", 1, 0, 1);
+    src_off.setVal(0.0_rt);
+    src_on.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans_off(sim());
+    krans_off(0, kynema_sgf::FieldState::New, src_off(0));
+    amrex::ParmParse("ABL").add("horizontal_sponge_tke", true);
+    {
+        amrex::ParmParse pp("DragForcing");
+        pp.add("sponge_east", true);
+        pp.add("sponge_distance_east", 200.0_rt);
+    }
+    const kynema_sgf::pde::tke::KransAxell krans_on(sim());
+    krans_on(0, kynema_sgf::FieldState::New, src_on(0));
+    amrex::MultiFab::Subtract(src_on(0), src_off(0), 0, 0, 1, 0);
+
+    // Profile k = 0.1 at every height; the sponge starts at x = 824 m. At
+    // and below meso_sponge_start (600 m, k <= 36) only the horizontal
+    // sponge acts; above it only the vertical sponge, so the difference is 0.
+    const amrex::Real expected = -(tke_val - 0.1_rt) / dt;
+    for (int k = 40; k < 64; k += 11) {
+        for (int i = 0; i < 10; ++i) {
+            EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt);
+        }
+    }
+    for (int k = 2; k < 37; k += 11) {
+        for (int i = 8; i < 10; ++i) {
+            EXPECT_NEAR(
+                utils::field_probe(src_on, 0, i, 5, k), expected,
+                klaxell_rtol * std::abs(expected));
+        }
+        for (int i = 0; i < 8; ++i) {
+            EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt);
+        }
+    }
+}
+
 } // namespace kynema_sgf_tests
