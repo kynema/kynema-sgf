@@ -39,6 +39,14 @@ ChannelFlow::ChannelFlow(CFDSim& sim)
         pp.query("perturb_y_period", m_perturb_y_period);
         pp.query("perturb_z_period", m_perturb_z_period);
         pp.query("perturb_factor", m_perturb_fac);
+        pp.query("perturb_x_period", m_perturb_x_period);
+        pp.query("normalize_perturbation", m_normalize_perturbation);
+        pp.query("half_channel_height", m_delta);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            m_delta > 0.0_rt,
+            "ChannelFlow.half_channel_height must be positive");
+        m_center = m_delta;
+        pp.query("channel_center", m_center);
 
         if (m_laminar) {
             pp.query("Mean_Velocity", m_mean_vel);
@@ -85,8 +93,8 @@ ChannelFlow::ChannelFlow(CFDSim& sim)
     {
         amrex::ParmParse pp("transport");
         pp.query("viscosity", m_mu);
-        // Assumes a boundary layer height of 1.0_rt
-        m_utau = m_mu * m_re_tau / (m_rho * 1.0_rt);
+        // Boundary layer height is the half channel height
+        m_utau = m_mu * m_re_tau / (m_rho * m_delta);
         m_ytau = m_mu / (m_utau * m_rho);
     }
     if ((amrex::ParallelDescriptor::IOProcessor()) &&
@@ -139,8 +147,9 @@ void ChannelFlow::initialize_fields(
     density.setVal(m_rho);
     const auto perturb_vel = m_perturb_vel;
     const auto perturb_fac = m_perturb_fac;
-    const auto perturb_amp = perturb_fac * m_utau;
     const auto pi = std::numbers::pi_v<amrex::Real>;
+    const amrex::Real delta = m_delta;
+    const amrex::Real center = m_center;
     const auto& problo = geom.ProbLoArray();
     const auto& probhi = geom.ProbHiArray();
     const auto& dx = geom.CellSizeArray();
@@ -148,6 +157,14 @@ void ChannelFlow::initialize_fields(
         probhi[0] - problo[0], probhi[1] - problo[1], probhi[2] - problo[2])};
     const auto y_perturb = m_perturb_y_period * 2.0_rt * pi / lengths[1];
     const auto z_perturb = m_perturb_z_period * 2.0_rt * pi / lengths[2];
+    const auto x_perturb = m_perturb_x_period * 2.0_rt * pi / lengths[0];
+    // Optionally scale the stream function so that the perturbation
+    // velocity amplitude is perturb_factor * utau
+    const auto perturb_amp =
+        perturb_fac * m_utau /
+        (m_normalize_perturbation
+             ? std::sqrt((y_perturb * y_perturb) + (z_perturb * z_perturb))
+             : 1.0_rt);
 
     if (!m_laminar || (m_laminar && m_perturb_vel)) {
         // Non-laminar case or "laminar" DNS with perturbations
@@ -196,31 +213,35 @@ void ChannelFlow::initialize_fields(
             amrex::ParallelFor(
                 velocity, [=] AMREX_GPU_DEVICE(int nbx, int i, int j, int k) {
                     const int n_ind = idxOp(i, j, k);
-                    amrex::Real h =
+                    const amrex::Real xn =
                         problo[n_idx] + ((n_ind + 0.5_rt) * dx[n_idx]);
-                    if (h > 1.0_rt) {
-                        h = 2.0_rt - h;
-                    }
-                    wd_arrs[nbx](i, j, k) = h;
-                    const amrex::Real hp = h / y_tau;
+                    // Distance to the nearest wall, walls at center +/- delta
+                    const amrex::Real h = delta - std::abs(xn - center);
+                    const bool in_channel = h > 0.0_rt;
+                    wd_arrs[nbx](i, j, k) = amrex::max(h, 0.0_rt);
+                    const amrex::Real hp = amrex::max(h, 0.0_rt) / y_tau;
                     vel_arrs[nbx](i, j, k, 0) =
                         utau * ((1.0_rt / kappa * std::log1p(kappa * hp)) +
                                 (7.8_rt *
                                  (1.0_rt - std::exp(-hp / 11.0_rt) -
                                   ((hp / 11.0_rt) * std::exp(-hp / 3.0_rt)))));
 
+                    const amrex::Real x = problo[0] + ((i + 0.5_rt) * dx[0]);
                     const amrex::Real y = problo[1] + ((j + 0.5_rt) * dx[1]);
                     const amrex::Real z = problo[2] + ((k + 0.5_rt) * dx[2]);
-                    const amrex::Real perty = z_perturb * perturb_amp *
-                                              std::sin(y_perturb * y) *
-                                              std::cos(z_perturb * z);
-                    const amrex::Real pertz = -y_perturb * perturb_amp *
-                                              std::cos(y_perturb * y) *
-                                              std::sin(z_perturb * z);
+                    const amrex::Real xmod = std::cos(x_perturb * x);
+                    const amrex::Real perty =
+                        z_perturb * perturb_amp * xmod *
+                        std::sin(y_perturb * y) * std::cos(z_perturb * z);
+                    const amrex::Real pertz =
+                        -y_perturb * perturb_amp * xmod *
+                        std::cos(y_perturb * y) * std::sin(z_perturb * z);
                     vel_arrs[nbx](i, j, k, 1) =
-                        0.0_rt + (perturb_vel ? perty : 0.0_rt);
+                        0.0_rt +
+                        ((perturb_vel && in_channel) ? perty : 0.0_rt);
                     vel_arrs[nbx](i, j, k, 2) =
-                        0.0_rt + (perturb_vel ? pertz : 0.0_rt);
+                        0.0_rt +
+                        ((perturb_vel && in_channel) ? pertz : 0.0_rt);
                 });
             amrex::Gpu::streamSynchronize();
         }
