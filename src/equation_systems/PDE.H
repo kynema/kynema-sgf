@@ -105,11 +105,11 @@ public:
         m_src_op(fstate, m_sim.has_mesh_mapping());
     }
 
-    void compute_mueff(const FieldState /*unused*/) override
+    void compute_mueff(const FieldState fstate) override
     {
         if (PDE::has_diffusion) {
             BL_PROFILE("kynema-sgf::" + this->identifier() + "::compute_mueff");
-            (*m_turb_op)();
+            (*m_turb_op)(fstate);
         }
     }
 

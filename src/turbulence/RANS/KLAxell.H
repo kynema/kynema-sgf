@@ -38,7 +38,7 @@ public:
     void post_regrid_actions() override;
 
     // Update the effective thermal diffusivity field
-    void update_alphaeff(Field& alphaeff) override;
+    void update_alphaeff(Field& alphaeff, FieldState fstate) override;
 
     // Update the effective scalar diffusivity field
     void update_scalar_diff(Field& deff, const std::string& name) override;
