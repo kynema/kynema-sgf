@@ -93,6 +93,38 @@ concern for stability problems. The scaling factor applied to the exterior profi
 
    f = \frac{(uh)^{\rm target}}{(uh)^{\rm ext}}.
 
+Lateral variation at outflow
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The formulation above fixes the flux of every column, so an eddy that is not part of the
+external data is blocked at an outflow boundary. When
+:input_param:`Flather.lateral_variation_factor`, :math:`\alpha`, is above 0, the target flux
+of each outflow column also includes the deviation of the interior from the external state,
+
+.. math::
+
+   (uh)^{\rm target} = (uh)^{\rm ext} \pm c \left( h^{\rm int} - h^{\rm ext} \right)
+   + \alpha \left[ (uh)^{\rm int} - (uh)^{\rm ext} - h^{\rm int}\, \overline{U} \right],
+   \qquad
+   \overline{U} = \frac{\sum \left[ (uh)^{\rm int} - (uh)^{\rm ext} \right]}
+                       {\sum h^{\rm int}},
+
+where the sums are over the outflow columns of the boundary on the base level. Subtracting
+the mean deviation :math:`\overline{U}` leaves the net flux through the outflow columns equal
+to that of the Flather condition. The interior profile is shifted, rather than scaled or
+clipped, to match the target. For :math:`\alpha = 1`, the boundary-normal velocity is
+
+.. math::
+
+   u_k = D(u^{\rm int}_k) - \overline{U}
+   \pm \frac{c \left( h^{\rm int} - h^{\rm ext} \right)}{h^{\rm int}},
+
+which is a Neumann outflow condition constrained to satisfy the Flather condition overall.
+The function :math:`D` multiplies velocities that point into the domain by
+:input_param:`Flather.return_flow_factor` and leaves the others unchanged. Without it, returning
+flow can feed on itself and grow. The column integrals use the same damped velocity. Tangential
+velocities are copied from the interior without damping. Inflow columns are not affected.
+
 Limiting and edge cases
 ~~~~~~~~~~~~~~~~~~~~~~~
 

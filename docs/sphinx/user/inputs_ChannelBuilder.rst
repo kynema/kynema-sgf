@@ -280,3 +280,37 @@ Currently, this is done by including the `DragForcing` source term in
    The land level determines where the channel opens up for free surface flows.
    Above this vertical location, no terrain blank is applied, creating an open channel.
    This parameter is not used in single-phase cases.
+
+.. input_param:: ChannelBuilder.vortex_speed
+
+   **type:** Real, optional
+
+   When specified, a vortex with a vertical axis is added to the initial velocity
+   of the fluid in the channel (only the liquid in multiphase cases). This is the peak
+   tangential velocity for a "confined" vortex and the approximate speed at which a
+   "pair" propels itself in the positive x direction.
+
+.. input_param:: ChannelBuilder.vortex_type
+
+   **type:** String, optional, default = "confined"
+
+   "confined" is a single vortex with zero velocity beyond its radius. "pair" is a
+   counter-rotating pair of Gaussian vortices, separated in the y direction.
+
+.. input_param:: ChannelBuilder.vortex_center
+
+   **type:** List of 2 reals, mandatory when :input_param:`ChannelBuilder.vortex_speed` is specified
+
+   The x and y location of the center of the vortex or of the pair.
+
+.. input_param:: ChannelBuilder.vortex_radius
+
+   **type:** Real, mandatory when :input_param:`ChannelBuilder.vortex_speed` is specified
+
+   The outer radius of a "confined" vortex or the core radius of each vortex in a "pair".
+
+.. input_param:: ChannelBuilder.vortex_separation
+
+   **type:** Real, mandatory when :input_param:`ChannelBuilder.vortex_type` is "pair"
+
+   The distance between the centers of the vortices in a "pair".

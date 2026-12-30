@@ -152,6 +152,27 @@ the gravitational constant when computing the wave speed.
    that minimum limit is 0, preventing the Flather condition from reversing the flow direction
    dictated by the exterior velocity.
 
+.. input_param:: Flather.lateral_variation_factor
+
+   **type:** Real, optional, default = 0.0
+
+   Fraction, from 0 to 1, of the lateral variation of the interior flow that is allowed
+   through the outflow part of a boundary. At 0, every column is held to its own Flather
+   flux, so an eddy that is absent from the external data cannot leave the domain. At 1, the
+   normal velocity follows the adjacent interior cells, and the Flather flux is satisfied by
+   the outflow part of the boundary as a whole. The scale factor limits above are not used
+   in outflow columns when this is above 0.
+
+.. input_param:: Flather.return_flow_factor
+
+   **type:** Real, optional, default = 1.0
+
+   Fraction, from 0 to 1, of the interior normal velocity that is kept where it points into
+   the domain within the outflow part of a boundary. Values below 1 stop returning flow from
+   growing, and 0.5 works well for eddies that span a small part of the outflow. Lower values
+   also slow the exit of eddies that span a large part of it. Only used when :input_param:`Flather.lateral_variation_factor`
+   is above 0.
+
 **ModulatedPowerLaw**
 
 This type of field boundary applies a modulated power law profile for velocity

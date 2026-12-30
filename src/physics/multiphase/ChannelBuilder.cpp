@@ -194,6 +194,32 @@ ChannelBuilder::ChannelBuilder(CFDSim& sim)
         pp.query("zero_velocity_where_blanked", m_zero_blanked_velocity);
     }
 
+    m_has_vortex = pp.contains("vortex_speed");
+    if (m_has_vortex) {
+        if (!m_initialize_velocity) {
+            amrex::Abort(
+                "ChannelBuilder: vortex_speed requires initialize_velocity = "
+                "true");
+        }
+        pp.get("vortex_speed", m_vortex_speed);
+        pp.get("vortex_radius", m_vortex_radius);
+        pp.getarr("vortex_center", m_vortex_center, 0, 2);
+        std::string vortex_type = "confined";
+        pp.query("vortex_type", vortex_type);
+        vortex_type = amrex::toLower(vortex_type);
+        if (vortex_type == "pair") {
+            m_vortex_is_pair = true;
+            pp.get("vortex_separation", m_vortex_separation);
+        } else if (vortex_type != "confined") {
+            amrex::Abort(
+                "Invalid ChannelBuilder.vortex_type specified: " + vortex_type +
+                ". Only 'confined' and 'pair' are supported.");
+        }
+        if (m_vortex_radius <= 0.0_rt) {
+            amrex::Abort("ChannelBuilder: vortex_radius must be positive");
+        }
+    }
+
     pp.query("initialize_drag_cells", m_initialize_drag);
     const auto ib_method = pde::icns::drag_forcing_ib_method();
     // The stair_step log-law wall model needs the terrain_drag cells. Only
@@ -413,6 +439,13 @@ void ChannelBuilder::initialize_fields(int level, const amrex::Geometry& geom)
     const bool multiphase = m_is_multiphase;
     const amrex::Real land_level = m_land_level;
     const amrex::Real water_level = m_water_level;
+    const bool has_vortex = m_has_vortex && initialize_velocity;
+    const amrex::Real vortex_speed = m_vortex_speed;
+    const amrex::Real vortex_radius = m_vortex_radius;
+    const bool vortex_is_pair = m_vortex_is_pair;
+    const amrex::Real vortex_separation = m_vortex_separation;
+    const amrex::Real vortex_x = m_vortex_center[0];
+    const amrex::Real vortex_y = m_vortex_center[1];
 
     amrex::MultiFab* levelset_lev{nullptr};
     // Set all velocity to 0 for the sake of blanked cells
@@ -575,6 +608,27 @@ void ChannelBuilder::initialize_fields(int level, const amrex::Geometry& geom)
                             }
                         }
                     }
+                }
+            }
+
+            // Superimpose vortex or vortex pair, only on fluid in the channel
+            if (has_vortex && !outside_channel &&
+                (!multiphase || z <= water_level)) {
+                const amrex::Real xv = x - vortex_x;
+                const amrex::Real yv = y - vortex_y;
+                if (vortex_is_pair) {
+                    const auto vpair = vortex_pair_velocity(
+                        xv, yv, vortex_separation, vortex_radius, vortex_speed);
+                    vel_arrs[nbx](i, j, k, 0) += vpair[0];
+                    vel_arrs[nbx](i, j, k, 1) += vpair[1];
+                } else {
+                    const amrex::Real r = std::sqrt((xv * xv) + (yv * yv));
+                    const amrex::Real vtheta =
+                        confined_vortex_speed(r, vortex_radius, vortex_speed);
+                    vel_arrs[nbx](i, j, k, 0) -=
+                        vtheta * yv / (r + constants::EPS);
+                    vel_arrs[nbx](i, j, k, 1) +=
+                        vtheta * xv / (r + constants::EPS);
                 }
             }
 

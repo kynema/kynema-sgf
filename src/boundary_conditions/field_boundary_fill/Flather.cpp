@@ -37,6 +37,16 @@ Flather::Flather(CFDSim& sim)
         amrex::ParmParse pp(identifier());
         pp.query("max_velocity_scale_factor", m_velocity_scale_factor_max);
         pp.query("min_velocity_scale_factor", m_velocity_scale_factor_min);
+        pp.query("lateral_variation_factor", m_lateral_variation_factor);
+        pp.query("return_flow_factor", m_return_flow_factor);
+        if (m_return_flow_factor < 0.0_rt || m_return_flow_factor > 1.0_rt) {
+            amrex::Abort("Flather.return_flow_factor must be between 0 and 1");
+        }
+        if (m_lateral_variation_factor < 0.0_rt ||
+            m_lateral_variation_factor > 1.0_rt) {
+            amrex::Abort(
+                "Flather.lateral_variation_factor must be between 0 and 1");
+        }
     }
     {
         amrex::ParmParse pp("incflo");
@@ -125,6 +135,12 @@ void Flather::accumulate_boundary(
         const auto dz = geom.CellSizeArray()[2];
         const auto& dom = geom.Domain();
         const int bidx = is_low ? dom.smallEnd(idir) : dom.bigEnd(idir);
+        // Lateral variation needs the true column flux, including any inflow
+        const bool clip_inflow =
+            !sample_boundary && m_lateral_variation_factor <= 0.0_rt;
+        const bool damp_return =
+            !sample_boundary && m_lateral_variation_factor > 0.0_rt;
+        const auto return_factor = m_return_flow_factor;
         const int shift_to_boundary = sample_boundary ? (is_low ? -1 : 1) : 0;
         const auto& src_vel =
             use_mac_fields ? ((idir == 0) ? m_u_mac : m_v_mac) : m_velocity;
@@ -218,9 +234,13 @@ void Flather::accumulate_boundary(
                     amrex::Real local_vel =
                         vel_arr(ii_v, jj_v, k, use_mac_fields ? 0 : idir);
                     // If summing internal velocities, only allow outflow
-                    if (!sample_boundary) {
+                    if (clip_inflow) {
                         local_vel = is_low ? amrex::min(local_vel, 0.0_rt)
                                            : amrex::max(local_vel, 0.0_rt);
+                    }
+                    if (damp_return) {
+                        local_vel =
+                            damp_return_flow(local_vel, is_low, return_factor);
                     }
                     amrex::HostDevice::Atomic::Add(
                         &uh_sum[idx], local_vel * vel_height);
@@ -356,6 +376,46 @@ void Flather::compute_boundary_z_averages(
         amrex::Gpu::hostToDevice, m_yhi_bnd_h.host_data(lev).begin(),
         m_yhi_bnd_h.host_data(lev).end(), m_yhi_bnd_h.device_data(lev).begin());
     amrex::Gpu::streamSynchronize();
+
+    // One value for all levels, from the base level. It is filled first and its
+    // ghost cells still hold the external data here.
+    if (lev == 0 && m_lateral_variation_factor > 0.0_rt) {
+        compute_lateral_mean();
+    }
+}
+
+void Flather::compute_lateral_mean()
+{
+    const auto outflow_mean =
+        [](const MultiLevelVector& uhliq, const MultiLevelVector& uhmix,
+           const MultiLevelVector& h, const MultiLevelVector& bnd_uh,
+           const MultiLevelVector& bnd_h, const bool is_low) {
+            amrex::Real sum_duh = 0.0_rt;
+            amrex::Real sum_h = 0.0_rt;
+            for (int n = 0; n < h.ncells(0); ++n) {
+                const auto uh_ext = bnd_uh.host_data(0)[n];
+                const auto h_int = h.host_data(0)[n];
+                const bool inflow = is_low ? uh_ext > 0.0_rt : uh_ext < 0.0_rt;
+                if (inflow || h_int <= constants::VOF_TOL ||
+                    bnd_h.host_data(0)[n] <= constants::VOF_TOL) {
+                    continue;
+                }
+                sum_duh +=
+                    uhliq.host_data(0)[n] + uhmix.host_data(0)[n] - uh_ext;
+                sum_h += h_int;
+            }
+            return sum_h > 0.0_rt ? sum_duh / sum_h : 0.0_rt;
+        };
+
+    using Ori = amrex::Orientation;
+    m_lateral_mean[Ori(0, Ori::low)] = outflow_mean(
+        m_xlo_uhliq, m_xlo_uhmix, m_xlo_h, m_xlo_bnd_uh, m_xlo_bnd_h, true);
+    m_lateral_mean[Ori(0, Ori::high)] = outflow_mean(
+        m_xhi_uhliq, m_xhi_uhmix, m_xhi_h, m_xhi_bnd_uh, m_xhi_bnd_h, false);
+    m_lateral_mean[Ori(1, Ori::low)] = outflow_mean(
+        m_ylo_uhliq, m_ylo_uhmix, m_ylo_h, m_ylo_bnd_uh, m_ylo_bnd_h, true);
+    m_lateral_mean[Ori(1, Ori::high)] = outflow_mean(
+        m_yhi_uhliq, m_yhi_uhmix, m_yhi_h, m_yhi_bnd_uh, m_yhi_bnd_h, false);
 }
 
 void Flather::set_velocity(
@@ -380,6 +440,7 @@ void Flather::set_velocity(
     const auto grav_z = -m_gravity[2];
     const auto vscale_min = m_velocity_scale_factor_min;
     const auto vscale_max = m_velocity_scale_factor_max;
+    const auto lateral_factor = m_lateral_variation_factor;
     // Tangential components exist only in the cell-centered velocity
     const bool set_tangential = (numcomp == AMREX_SPACEDIM);
 
@@ -414,6 +475,8 @@ void Flather::set_velocity(
                                       : amrex::adjCellHi(domain, idir, nghost);
         const auto shift_to_interior =
             amrex::IntVect::TheDimensionVector(idir) * (ori.isLow() ? 1 : -1);
+        const amrex::Real lateral_mean = m_lateral_mean[ori];
+        const auto return_factor = m_return_flow_factor;
         const amrex::Real* xlo_uhliq = m_xlo_uhliq.device_data(lev).data();
         const amrex::Real* xhi_uhliq = m_xhi_uhliq.device_data(lev).data();
         const amrex::Real* ylo_uhliq = m_ylo_uhliq.device_data(lev).data();
@@ -531,6 +594,38 @@ void Flather::set_velocity(
                 // - Assumes values are up-to-date from another fillpatch op
                 const bool prescribed_inflow =
                     ori.isLow() ? boundary_val > 0.0_rt : boundary_val < 0.0_rt;
+
+                // Outflow with lateral variation: let part of the interior
+                // deviation from the external column velocity through, less its
+                // mean along the boundary so that the net flux is unchanged.
+                // The interior profile is shifted (not scaled or clipped) to
+                // match the target, so a column may locally flow inward.
+                // Returning flow is damped, here and in the interior column
+                // sums.
+                if (lateral_factor > 0.0_rt && !prescribed_inflow &&
+                    interior_h > vof_tol && boundary_h > vof_tol) {
+                    if (interior_vof < vof_tol) {
+                        return;
+                    }
+                    const amrex::Real interior_val =
+                        interior_liq + interior_mix;
+                    const amrex::Real target =
+                        Flather_val +
+                        (lateral_factor * (interior_val - boundary_val -
+                                           (interior_h * lateral_mean)));
+                    arr(iv, fcomp) = damp_return_flow(
+                                         ref_arr(iv_adj_cc, idir), ori.isLow(),
+                                         return_factor) +
+                                     ((target - interior_val) / interior_h);
+                    if (set_tangential) {
+                        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                            if (n != idir) {
+                                arr(iv, n) = ref_arr(iv_adj_cc, n);
+                            }
+                        }
+                    }
+                    return;
+                }
 
                 // Clip the velocity in the interior to prevent inflow at
                 // outflow; this is consistent with the line integral

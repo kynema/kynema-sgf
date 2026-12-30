@@ -1,0 +1,17 @@
+FILE = ../channel_builder_uniform_flow/channel_builder_uniform_flow.inp
+
+# A vortex pair propels itself out through an open boundary. The boundary data comes
+# from the same channel without the pair, so the pair can only leave through the
+# lateral variation of the outflow. It starts next to the boundary so that the first
+# few steps already depend on this. With time.max_step = 2000 it leaves the domain; with
+# Flather.lateral_variation_factor = 0 it is held back and slides along the boundary.
+BoundaryPlane.output_and_use_initial_plane = false
+BoundaryPlane.file = ../channel_builder_uniform_flow/bndry_plane
+Flather.lateral_variation_factor = 1.0
+Flather.return_flow_factor = 0.5
+
+ChannelBuilder.vortex_type = pair
+ChannelBuilder.vortex_speed = 1.0
+ChannelBuilder.vortex_radius = 30.
+ChannelBuilder.vortex_separation = 100.
+ChannelBuilder.vortex_center = 340. 400.
