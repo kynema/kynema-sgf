@@ -230,18 +230,16 @@ void ChannelFlow::initialize_fields(
                     const amrex::Real y = problo[1] + ((j + 0.5_rt) * dx[1]);
                     const amrex::Real z = problo[2] + ((k + 0.5_rt) * dx[2]);
                     const amrex::Real xmod = std::cos(x_perturb * x);
-                    const amrex::Real perty =
-                        z_perturb * perturb_amp * xmod *
-                        std::sin(y_perturb * y) * std::cos(z_perturb * z);
-                    const amrex::Real pertz =
-                        -y_perturb * perturb_amp * xmod *
-                        std::cos(y_perturb * y) * std::sin(z_perturb * z);
+                    const amrex::Real perty = z_perturb * perturb_amp * xmod *
+                                              std::sin(y_perturb * y) *
+                                              std::cos(z_perturb * z);
+                    const amrex::Real pertz = -y_perturb * perturb_amp * xmod *
+                                              std::cos(y_perturb * y) *
+                                              std::sin(z_perturb * z);
                     vel_arrs[nbx](i, j, k, 1) =
-                        0.0_rt +
-                        ((perturb_vel && in_channel) ? perty : 0.0_rt);
+                        0.0_rt + ((perturb_vel && in_channel) ? perty : 0.0_rt);
                     vel_arrs[nbx](i, j, k, 2) =
-                        0.0_rt +
-                        ((perturb_vel && in_channel) ? pertz : 0.0_rt);
+                        0.0_rt + ((perturb_vel && in_channel) ? pertz : 0.0_rt);
                 });
             amrex::Gpu::streamSynchronize();
         }
