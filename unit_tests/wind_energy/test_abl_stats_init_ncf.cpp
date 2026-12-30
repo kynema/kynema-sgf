@@ -113,11 +113,12 @@ void init_linear_profiles_valid(
  *  incflo fills the ghost cells of the state fields, and the meso forcing of
  *  the first time step uses them. On the 128 statistics heights of level 1,
  *  every height in a level-0 cell is interpolated between that cell and its
- *  z neighbour, which is a ghost cell at a level-0 box face and at the
- *  domain top. The level-1 region (refined up to 150 m) is below the level-0
- *  box faces at 250, 500 and 750 m (four boxes of 16 cells in z). Walls with
- *  the exact values of the linear profiles at the bottom and the top. The
- *  plane averages and the forcing must be exact at every height.
+ *  z neighbour, which is a ghost cell at a level-0 box face. The level-1
+ *  region (refined up to 150 m) is below the level-0 box faces at 250, 500
+ *  and 750 m (four boxes of 16 cells in z). At the walls the averages use
+ *  the interior neighbour, so the wall values (set to the linear profiles)
+ *  do not enter. The plane averages and the forcing must be exact at every
+ *  height.
  */
 TEST_F(ABLMeshTest, abl_stats_init_averages_two_levels)
 {
@@ -234,6 +235,9 @@ TEST_F(ABLMeshTest, abl_stats_init_averages_two_levels)
     abl.pre_advance_work();
 
     const amrex::Real fac = gain / dt;
+    // The forcing is the error of the plane average times gain / dt, so its
+    // round-off scales with that factor
+    const amrex::Real ftol = tol * amrex::max<amrex::Real>(1.0_rt, fac);
     for (int i = 0; i < tavg.ncell_line(); ++i) {
         const amrex::Real z = tavg.line_centroids()[i];
         const amrex::Real fu =
@@ -242,9 +246,9 @@ TEST_F(ABLMeshTest, abl_stats_init_averages_two_levels)
             (meso_v_0 + (meso_v_z * z) - (v_0 + (v_z * z))) * fac;
         const amrex::Real ft =
             (meso_t_0 + (meso_t_z * z) - (t_0 + (t_z * z))) * fac;
-        EXPECT_NEAR(meso_mom.mom_u_error()[i], fu, tol) << "z = " << z;
-        EXPECT_NEAR(meso_mom.mom_v_error()[i], fv, tol) << "z = " << z;
-        EXPECT_NEAR(meso_temp.theta_error()[i], ft, tol) << "z = " << z;
+        EXPECT_NEAR(meso_mom.mom_u_error()[i], fu, ftol) << "z = " << z;
+        EXPECT_NEAR(meso_mom.mom_v_error()[i], fv, ftol) << "z = " << z;
+        EXPECT_NEAR(meso_temp.theta_error()[i], ft, ftol) << "z = " << z;
     }
 }
 
