@@ -858,9 +858,15 @@ TEST_F(TurbRANSTest, test_1eqKrans_zero_tke_stratified)
     EXPECT_FALSE(repo.get_field("shear_prod")(0).contains_nan());
     EXPECT_FALSE(repo.get_field("turb_lscale")(0).contains_nan());
     EXPECT_EQ(utils::field_max(repo.get_field("mu_turb")), 0.0_rt);
-    // The thermal diffusivity, with l > 0 as left by an earlier step
-    repo.get_field("turb_lscale").setVal(10.0_rt);
+    // The thermal diffusivity with the length scale the viscosity update
+    // left, which is zero in these stable cells with k = 0 ...
+    EXPECT_EQ(utils::field_max(repo.get_field("turb_lscale")), 0.0_rt);
     auto& alphaeff = repo.get_field("temperature_mueff");
+    alphaeff.setVal(0.0_rt);
+    tmodel.update_alphaeff(alphaeff, kynema_sgf::FieldState::New);
+    EXPECT_FALSE(alphaeff(0).contains_nan());
+    // ... and with l > 0, as left by an earlier step
+    repo.get_field("turb_lscale").setVal(10.0_rt);
     alphaeff.setVal(0.0_rt);
     tmodel.update_alphaeff(alphaeff, kynema_sgf::FieldState::New);
     EXPECT_FALSE(alphaeff(0).contains_nan());
@@ -918,6 +924,86 @@ TEST_F(TurbRANSTest, test_1eqKrans_flat_horizontal_sponge)
             EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt);
         }
     }
+}
+
+// ABL.horizontal_sponge_tke over terrain: the horizontal sponge hands over to
+// the vertical one at meso_sponge_start above the ground, not above z = 0.
+// With the ground at 200 m, a cell in the east sponge between 600 m and 800 m
+// gets the horizontal sponge, and a cell above 800 m gets only the vertical
+// one, so no cell is damped twice or left out.
+TEST_F(TurbRANSTest, test_1eqKrans_terrain_horizontal_sponge)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    populate_parameters();
+    initialize_mesh();
+    const amrex::Real tke_val = 0.3_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    // Raised ground with no blanked or drag cells
+    const amrex::Real ground = 200.0_rt;
+    repo.declare_int_field("terrain_blank", 1, 1, 1).setVal(0);
+    repo.declare_int_field("terrain_drag", 1, 1, 1).setVal(0);
+    repo.declare_field("terrain_height", 1, 1, 1).setVal(ground);
+    repo.declare_field("terrainz0", 1, 1, 1).setVal(0.1_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real dt = 0.5_rt;
+    sim().time().delta_t() = dt;
+
+    auto& src_off = repo.declare_field("src_sponge_off", 1, 0, 1);
+    auto& src_on = repo.declare_field("src_sponge_on", 1, 0, 1);
+    src_off.setVal(0.0_rt);
+    src_on.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans_off(sim());
+    krans_off(0, kynema_sgf::FieldState::New, src_off(0));
+    amrex::ParmParse("ABL").add("horizontal_sponge_tke", true);
+    {
+        amrex::ParmParse pp("DragForcing");
+        pp.add("sponge_east", true);
+        pp.add("sponge_distance_east", 200.0_rt);
+    }
+    const kynema_sgf::pde::tke::KransAxell krans_on(sim());
+    krans_on(0, kynema_sgf::FieldState::New, src_on(0));
+
+    const auto& geom = sim().mesh().Geom(0);
+    const amrex::Real dz = geom.CellSize(2);
+    const amrex::Real zlo = geom.ProbLo(2);
+    const amrex::Real sponge_start = 600.0_rt;
+    const amrex::Real expected = -(tke_val - 0.1_rt) / dt;
+    amrex::MultiFab::Subtract(src_on(0), src_off(0), 0, 0, 1, 0);
+
+    // The difference is the horizontal sponge alone
+    int n_between = 0;
+    int n_above = 0;
+    for (int k = 1; k < 64; ++k) {
+        const amrex::Real z = zlo + ((k + 0.5_rt) * dz);
+        const bool below_handoff = (z - ground) <= sponge_start;
+        if (below_handoff && (z > sponge_start)) {
+            ++n_between;
+        }
+        if (!below_handoff) {
+            ++n_above;
+        }
+        for (int i = 8; i < 10; ++i) {
+            if (below_handoff) {
+                EXPECT_NEAR(
+                    utils::field_probe(src_on, 0, i, 5, k), expected,
+                    klaxell_rtol * std::abs(expected))
+                    << "z = " << z;
+            } else {
+                EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt)
+                    << "z = " << z;
+            }
+        }
+        for (int i = 0; i < 8; ++i) {
+            EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt)
+                << "z = " << z;
+        }
+    }
+    // Both sides of the handoff are covered
+    EXPECT_GT(n_between, 0);
+    EXPECT_GT(n_above, 0);
 }
 
 } // namespace kynema_sgf_tests

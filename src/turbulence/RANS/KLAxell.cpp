@@ -374,16 +374,18 @@ void KLAxell<Transport>::update_alphaeff(
                       (gradT_arrs[nbx](i, j, k, 1) * gravity[1]) +
                       (gradT_arrs[nbx](i, j, k, 2) * gravity[2])) *
                     beta_arrs[nbx](i, j, k);
-                amrex::Real epsilon = utils::powi(Cmu, 3) *
-                                      std::pow(tke_arrs[nbx](i, j, k), 1.5_rt) /
-                                      tlscale_arrs[nbx](i, j, k);
-                // k = 0 gives 0/0; mu_t = 0 there, so take Rt = 0. With
-                // k > 0 and l = 0, epsilon is infinite and Rt = 0 already.
-                amrex::Real Rt =
-                    (tke_arrs[nbx](i, j, k) > 0.0_rt)
-                        ? utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
-                              stratification
-                        : 0.0_rt;
+                // k = 0 (with l = 0 in a stable cell, as the viscosity
+                // update leaves it) gives 0/0; mu_t = 0 there, so take
+                // Rt = 0. With k > 0 and l = 0, epsilon is infinite and
+                // Rt = 0 as well. Neither division is evaluated.
+                const amrex::Real tke = tke_arrs[nbx](i, j, k);
+                const amrex::Real lscale = tlscale_arrs[nbx](i, j, k);
+                amrex::Real Rt = 0.0_rt;
+                if ((tke > 0.0_rt) && (lscale > 0.0_rt)) {
+                    const amrex::Real epsilon =
+                        utils::powi(Cmu, 3) * std::pow(tke, 1.5_rt) / lscale;
+                    Rt = utils::powi(tke / epsilon, 2) * stratification;
+                }
                 Rt = (Rt > Rtc) ? Rt
                                 : amrex::max<amrex::Real>(
                                       Rt, Rt - (utils::powi(Rt - Rtc, 2) /
