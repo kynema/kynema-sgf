@@ -169,7 +169,8 @@ the gravitational constant when computing the wave speed.
 
    Fraction, from 0 to 1, of the interior normal velocity that is kept where it points into
    the domain within the outflow part of a boundary. Values below 1 stop returning flow from
-   growing; 0.5 is recommended. Only used when :input_param:`Flather.lateral_variation_factor`
+   growing, and 0.5 works well for eddies that span a small part of the outflow. Lower values
+   also slow the exit of eddies that span a large part of it. Only used when :input_param:`Flather.lateral_variation_factor`
    is above 0.
 
 **ModulatedPowerLaw**
