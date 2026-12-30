@@ -49,10 +49,7 @@ ABLStats::~ABLStats() = default;
 void ABLStats::post_init_actions()
 {
     initialize();
-    // The ghost cells of the state fields are not filled yet at this point
-    // (incflo fills them after all physics post_init_actions), but the plane
-    // averages interpolate into them at box faces inside the domain (and
-    // across a periodic boundary in the averaging direction)
+    // Get ghost cells ready for plane averages
     const amrex::Real time = m_sim.time().current_time();
     m_sim.pde_manager().icns().fields().field.fillpatch(time);
     m_temperature.fillpatch(time);
