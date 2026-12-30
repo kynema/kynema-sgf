@@ -1,0 +1,73 @@
+#¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨#
+# A confined vortex is carried by a uniform channel flow through an outflow
+# boundary with prescribed uniform velocity (BoundaryPlane + Flather).
+# The boundary data does not include the vortex, so it can only leave through the
+# lateral variation of the outflow. The flow should then be uniform again.
+#.......................................#
+time.stop_time               =  -1.     # Max (simulated) time to evolve
+time.max_step                =  500          # Max number of time steps
+time.fixed_dt         =   0.2        # Use this constant dt if > 0
+time.cfl              =   0.95       # CFL factor
+time.use_force_cfl    =   0
+time.plot_interval            =  50       # Steps between plot files
+time.checkpoint_interval      =  -3        # Steps between checkpoint files
+
+#¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨#
+#               PHYSICS                 #
+#.......................................#
+incflo.gravity        =  0.0  0.0 -9.81  # Gravitational force (3D)
+transport.model = TwoPhaseTransport
+turbulence.model = Laminar
+
+incflo.field_boundaries = BoundaryPlane Flather
+BoundaryPlane.planes =  xlo xhi
+BoundaryPlane.file = bndry_plane
+BoundaryPlane.var_names = velocity vof density
+BoundaryPlane.output_format = native
+BoundaryPlane.is_static = true
+BoundaryPlane.output_and_use_initial_plane = true
+BoundaryPlane.io_mode = 1
+Flather.lateral_variation_factor = 1.0
+Flather.return_flow_factor = 0.5
+
+incflo.physics = MultiPhase ChannelBuilder
+MultiPhase.density_fluid1 = 1000.
+MultiPhase.density_fluid2 = 1.225
+ICNS.source_terms = GravityForcing DragForcing
+DragForcing.ib_method = stair_step
+DragForcing.stair_step.wall_model = none
+ICNS.use_perturb_pressure = true
+
+ChannelBuilder.water_level = 0.
+ChannelBuilder.land_level = 18.
+ChannelBuilder.segment_labels = s1
+ChannelBuilder.s1.flow_speed = 1.5
+ChannelBuilder.s1.velocity_profile = Uniform
+ChannelBuilder.s1.type = Trapezoid
+ChannelBuilder.s1.top_width = 350
+ChannelBuilder.s1.bottom_width = 350
+ChannelBuilder.s1.height = 100
+ChannelBuilder.s1.segment_start_point = -100. 200. 0.
+ChannelBuilder.s1.segment_end_point = 900. 200. 0.
+
+# Zero velocity beyond the radius, so the boundaries start out uniform
+ChannelBuilder.vortex_speed = 3.0
+ChannelBuilder.vortex_radius = 100.
+ChannelBuilder.vortex_center = 280. 200.
+
+#¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨#
+#          MESH AND GEOMETRY            #
+#.......................................#
+amr.n_cell              = 64 64 16 # Grid cells at coarsest AMRlevel
+amr.max_level           = 0           # Max AMR level in hierarchy
+geometry.prob_lo        =   0.       0.  -62.5  # Lo corner coordinates
+geometry.prob_hi        =   400.   400.   37.5  # Hi corner coordinates
+geometry.is_periodic    =   0   0   0   # Periodicity x y z (0/1)
+
+# Boundary conditions
+xlo.type =   "mass_inflow"
+xhi.type =   "mass_inflow"
+ylo.type =   "slip_wall"
+yhi.type =   "slip_wall"
+zlo.type =   "slip_wall"
+zhi.type =   "pressure_outflow"

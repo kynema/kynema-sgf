@@ -2,6 +2,7 @@
 #include "ks_test_utils/MeshTest.H"
 #include "src/boundary_conditions/field_boundary_fill/Flather.H"
 #include "AMReX_REAL.H"
+#include "AMReX_ParmParse.H"
 #include "AMReX_Reduce.H"
 #include <array>
 #include <limits>
@@ -737,6 +738,43 @@ TEST_F(FlatherSetVelocityTest, no_interior_outflow_keeps_exterior_tangential)
         expect.interior_tangential = false;
         expect_no_errors(run_face(ori, -s * 0.5_rt, u_ext, expect));
     }
+}
+
+TEST_F(FlatherSetVelocityTest, damped_return_flow_keeps_column_flux)
+{
+    {
+        amrex::ParmParse pp("Flather");
+        pp.add("lateral_variation_factor", 1.0_rt);
+        pp.add("return_flow_factor", 0.9_rt);
+    }
+    setup();
+    for (const auto ori : lateral_faces()) {
+        SCOPED_TRACE(::testing::Message() << "face " << int(ori));
+        const amrex::Real s = outward(ori);
+        // The interior flows inward everywhere, so there is no lateral
+        // variation and the exterior flux must be recovered. That only happens
+        // if the column sums use the same damped velocity as the cells.
+        const amrex::Real u_ext = s * 1.0_rt;
+        FlatherExpectation expect;
+        expect.k_mix = m_k_mix;
+        expect.un_liquid = u_ext;
+        expect.un_mixed = u_ext;
+        expect.interior_tangential = true;
+        expect_no_errors(run_face(ori, -s * 0.5_rt, u_ext, expect));
+    }
+}
+
+TEST_F(FlatherSetVelocityTest, damp_return_flow)
+{
+    using kynema_sgf::damp_return_flow;
+    constexpr amrex::Real tol =
+        std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+    // Outgoing flow is untouched on both sides
+    EXPECT_EQ(damp_return_flow(2.0_rt, false, 0.5_rt), 2.0_rt);
+    EXPECT_EQ(damp_return_flow(-2.0_rt, true, 0.5_rt), -2.0_rt);
+    // Returning flow keeps the given fraction
+    EXPECT_NEAR(damp_return_flow(-2.0_rt, false, 0.5_rt), -1.0_rt, tol);
+    EXPECT_NEAR(damp_return_flow(2.0_rt, true, 0.5_rt), 1.0_rt, tol);
 }
 
 } // namespace kynema_sgf_tests

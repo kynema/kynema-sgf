@@ -225,4 +225,44 @@ TEST_F(ChannelBuilderTest, transform_to_local_coordinates)
     EXPECT_NEAR(both_z_only[2], 0.5_rt, m_tol);
 }
 
+TEST_F(ChannelBuilderTest, confined_vortex_speed)
+{
+    using kynema_sgf::channelbuilder::confined_vortex_speed;
+    const amrex::Real radius = 100.0_rt;
+    const amrex::Real vmax = 3.0_rt;
+    const amrex::Real r_peak = radius / std::sqrt(5.0_rt);
+    EXPECT_NEAR(confined_vortex_speed(0.0_rt, radius, vmax), 0.0_rt, m_tol);
+    EXPECT_NEAR(confined_vortex_speed(r_peak, radius, vmax), vmax, m_tol);
+    EXPECT_LT(confined_vortex_speed(0.9_rt * r_peak, radius, vmax), vmax);
+    EXPECT_LT(confined_vortex_speed(1.1_rt * r_peak, radius, vmax), vmax);
+    // Exactly zero at and beyond the radius
+    EXPECT_EQ(confined_vortex_speed(radius, radius, vmax), 0.0_rt);
+    EXPECT_EQ(confined_vortex_speed(2.0_rt * radius, radius, vmax), 0.0_rt);
+}
+
+TEST_F(ChannelBuilderTest, vortex_pair_velocity)
+{
+    using kynema_sgf::channelbuilder::vortex_pair_velocity;
+    const amrex::Real sep = 50.0_rt;
+    const amrex::Real core = 10.0_rt;
+    const amrex::Real speed = 1.5_rt;
+    // Each vortex center is carried in +x by the other vortex (the factor
+    // 1 - exp(-25^2 / 10^2 * 4) is 1 to within the tolerance)
+    for (const amrex::Real sgn : {-1.0_rt, 1.0_rt}) {
+        const auto vc =
+            vortex_pair_velocity(0.0_rt, sgn * 0.5_rt * sep, sep, core, speed);
+        EXPECT_NEAR(vc[0], speed, 1.0e-6_rt);
+        EXPECT_NEAR(vc[1], 0.0_rt, m_tol);
+    }
+    // Both vortices push the center line forward
+    const auto mid = vortex_pair_velocity(0.0_rt, 0.0_rt, sep, core, speed);
+    EXPECT_NEAR(
+        mid[0], 4.0_rt * speed * (1.0_rt - std::exp(-6.25_rt)), 1.0e-5_rt);
+    // Symmetric about the center line
+    const auto up = vortex_pair_velocity(7.0_rt, 31.0_rt, sep, core, speed);
+    const auto dn = vortex_pair_velocity(7.0_rt, -31.0_rt, sep, core, speed);
+    EXPECT_NEAR(up[0], dn[0], m_tol);
+    EXPECT_NEAR(up[1], -dn[1], m_tol);
+}
+
 } // namespace kynema_sgf_tests

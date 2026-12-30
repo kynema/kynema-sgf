@@ -5,6 +5,10 @@
 #include "src/core/Field.H"
 #include "src/CFDSim.H"
 #include "AMReX_Gpu.H"
+#include "AMReX_REAL.H"
+#include <cmath>
+
+using namespace amrex::literals;
 
 namespace kynema_sgf::channelbuilder {
 
@@ -77,6 +81,53 @@ transform_to_local_coordinates(
     const amrex::Real& end_y,
     const amrex::Real& end_z);
 
+/* Tangential velocity of a confined vortex at radius r.
+ *  v = vmax * f(r/R) / max(f), f(s) = s * (1 - s^2)^2 inside R and 0 outside.
+ *  The peak is at r = R / sqrt(5). The velocity and its gradient vanish at R,
+ *  so the surrounding flow is untouched and the net circulation is zero.
+ */
+[[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+confined_vortex_speed(
+    const amrex::Real r, const amrex::Real radius, const amrex::Real vmax)
+{
+    const amrex::Real s = r / radius;
+    const amrex::Real g = 1.0_rt - (s * s);
+    const amrex::Real fmax = 16.0_rt / (25.0_rt * std::sqrt(5.0_rt));
+    return (s < 1.0_rt) ? vmax * s * g * g / fmax : 0.0_rt;
+}
+
+/* Velocity (x, y) of a counter-rotating pair of Gaussian vortices.
+ *  xv, yv are relative to the center of the pair. The vortices are at
+ *  yv = +-separation/2 and the pair propels itself in +x at about
+ *  translation_speed (for core radii small compared to the separation).
+ */
+[[nodiscard]] AMREX_GPU_HOST_DEVICE
+    AMREX_FORCE_INLINE amrex::GpuArray<amrex::Real, 2>
+    vortex_pair_velocity(
+        const amrex::Real xv,
+        const amrex::Real yv,
+        const amrex::Real separation,
+        const amrex::Real core_radius,
+        const amrex::Real translation_speed)
+{
+    amrex::GpuArray<amrex::Real, 2> vel{{0.0_rt, 0.0_rt}};
+    for (int n = 0; n < 2; ++n) {
+        // Counter-clockwise vortex above, clockwise vortex below
+        const amrex::Real sgn = (n == 0) ? 1.0_rt : -1.0_rt;
+        const amrex::Real dy = yv - (sgn * 0.5_rt * separation);
+        const amrex::Real r2 = (xv * xv) + (dy * dy);
+        const amrex::Real a2 = core_radius * core_radius;
+        // (circulation / 2 pi) * (1 - exp(-r^2/a^2)) / r^2, finite at r = 0
+        const amrex::Real f = (r2 > 1.0e-6_rt * a2)
+                                  ? (1.0_rt - std::exp(-r2 / a2)) / r2
+                                  : 1.0_rt / a2;
+        const amrex::Real omega = sgn * separation * translation_speed * f;
+        vel[0] -= omega * dy;
+        vel[1] += omega * xv;
+    }
+    return vel;
+}
+
 /* Channel segment geometry and velocity initialization physics. */
 
 class ChannelBuilder : public Physics::Register<ChannelBuilder>
@@ -114,6 +165,15 @@ private:
     amrex::Real m_rho_init{1.0_rt};
     amrex::Real m_water_level{0.0_rt};
     amrex::Real m_land_level{0.0_rt};
+
+    // Optional vortex (vertical axis) added to the initial velocity: a single
+    // confined vortex or a counter-rotating pair
+    bool m_has_vortex{false};
+    bool m_vortex_is_pair{false};
+    amrex::Real m_vortex_separation{0.0_rt};
+    amrex::Real m_vortex_speed{0.0_rt};
+    amrex::Real m_vortex_radius{0.0_rt};
+    amrex::Vector<amrex::Real> m_vortex_center{0.0_rt, 0.0_rt};
 
     // Quantities for constructing channels
     amrex::Gpu::DeviceVector<ChannelSegmentType> m_type;

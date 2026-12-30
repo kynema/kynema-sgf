@@ -14,6 +14,22 @@ using namespace amrex::literals;
 
 namespace kynema_sgf {
 
+/* Damping of returning (inward) flow at an outflow boundary with lateral
+ *  variation, which keeps it from growing. Outgoing flow is left alone. Used
+ * for the column sums as well as the boundary cells, so that both see the same
+ *  profile. Only the normal velocity is damped: damping the tangential velocity
+ * as well creates shear, and so false vorticity, at the boundary.
+ *  - vel_n: interior normal velocity in the cell next to the boundary
+ *  - factor: fraction of the returning velocity kept
+ */
+[[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+damp_return_flow(
+    const amrex::Real vel_n, const bool is_low, const amrex::Real factor)
+{
+    const bool inward = is_low ? vel_n > 0.0_rt : vel_n < 0.0_rt;
+    return inward ? factor * vel_n : vel_n;
+}
+
 /* Flather-style open boundary for velocity
  *
  *  This boundary reads current boundary ghost-cell values and adjacent interior
@@ -61,6 +77,7 @@ public:
 
 private:
     void compute_internal_z_averages();
+    void compute_lateral_mean();
     void compute_boundary_z_averages(
         int lev, FieldState fstate, bool use_mac_fields = false);
 
@@ -76,6 +93,14 @@ private:
     amrex::Vector<amrex::Real> m_gravity{0.0_rt, 0.0_rt, -9.81_rt};
     amrex::Real m_velocity_scale_factor_max{2.0_rt};
     amrex::Real m_velocity_scale_factor_min{0.25_rt};
+    // Fraction of the interior lateral variation (deviation from the external
+    // column velocity, minus its mean along the outflow part of the boundary)
+    // that is allowed through outflow columns. 0 turns this off.
+    amrex::Real m_lateral_variation_factor{0.0_rt};
+    // Fraction of returning flow kept in outflow columns with lateral variation
+    amrex::Real m_return_flow_factor{1.0_rt};
+    // Mean deviation velocity for each orientation
+    amrex::GpuArray<amrex::Real, 2 * AMREX_SPACEDIM> m_lateral_mean{};
 
     MultiLevelVector m_xlo_uhliq{FieldLoc::CELL};
     MultiLevelVector m_xhi_uhliq{FieldLoc::CELL};
