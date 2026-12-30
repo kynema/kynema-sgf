@@ -43,6 +43,12 @@ KLAxell<Transport>::KLAxell(CFDSim& sim)
         }
         pp.get("surface_temp_flux", m_surf_flux);
         pp.query("meso_sponge_start", m_meso_sponge_start);
+        // The length scale uses the same ABL.kappa as the KransAxell wall
+        // boundary condition
+        pp.query("kappa", m_kappa);
+        if (!(m_kappa > 0.0_rt)) {
+            amrex::Abort("KLAxell: ABL.kappa must be > 0");
+        }
     }
 
     {
@@ -61,10 +67,29 @@ void KLAxell<Transport>::parse_model_coeffs()
     const std::string coeffs_dict = this->model_name() + "_coeffs";
     amrex::ParmParse pp(coeffs_dict);
     pp.query("Cmu", this->m_Cmu);
-    pp.query("Cmu_prime", this->m_Cmu_prime);
     pp.query("Cb_stable", this->m_Cb_stable);
     pp.query("Cb_unstable", this->m_Cb_unstable);
-    pp.query("prandtl", this->m_prandtl);
+    // The stability functions fix:
+    // C_mu' = C_mu / (1 + 0.277 Rt)
+    // Pr_t = (1 + 0.193 Rt) / (1 + 0.0302 Rt)
+    for (const std::string key : {"Cmu_prime", "prandtl"}) {
+        if (pp.contains(key)) {
+            amrex::Abort(
+                coeffs_dict + "." + key +
+                " is not used by KLAxell: C_mu' and the turbulent Prandtl "
+                "number follow from " +
+                coeffs_dict + ".Cmu and the Richardson number. Remove it.");
+        }
+    }
+    if (!(this->m_Cmu > 0.0_rt)) {
+        amrex::Abort(coeffs_dict + ".Cmu must be > 0");
+    }
+    if (!(this->m_Cb_stable > 0.0_rt)) {
+        amrex::Abort(coeffs_dict + ".Cb_stable must be > 0");
+    }
+    if (!(this->m_Cb_unstable > 0.0_rt)) {
+        amrex::Abort(coeffs_dict + ".Cb_unstable must be > 0");
+    }
 }
 
 template <typename Transport>
@@ -72,10 +97,8 @@ TurbulenceModel::CoeffsDictType KLAxell<Transport>::model_coeffs() const
 {
     return TurbulenceModel::CoeffsDictType{
         {"Cmu", this->m_Cmu},
-        {"Cmu_prime", this->m_Cmu_prime},
         {"Cb_stable", this->m_Cb_stable},
-        {"Cb_unstable", this->m_Cb_unstable},
-        {"prandtl", this->m_prandtl}};
+        {"Cb_unstable", this->m_Cb_unstable}};
 }
 
 template <typename Transport>
@@ -117,7 +140,7 @@ void KLAxell<Transport>::update_turbulent_viscosity(
     const amrex::Real Rtc = -1.0_rt;
     const amrex::Real Rtmin = -3.0_rt;
     const amrex::Real lambda = 30.0_rt;
-    const amrex::Real kappa = 0.41_rt;
+    const amrex::Real kappa = m_kappa;
     const amrex::Real surf_flux = m_surf_flux;
     const auto tiny = std::numeric_limits<amrex::Real>::epsilon();
     const amrex::Real lengthscale_switch = m_meso_sponge_start;
@@ -167,9 +190,12 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                         utils::powi(Cmu, 3) *
                         std::pow(tke_arrs[nbx](i, j, k), 1.5_rt) /
                         (tlscale_arrs[nbx](i, j, k) + tiny);
+                    // avoid indeterminate with conditional
                     amrex::Real Rt =
-                        utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
-                        stratification;
+                        (tke_arrs[nbx](i, j, k) > 0.0_rt)
+                            ? utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
+                                  stratification
+                            : 0.0_rt;
                     Rt = (Rt > Rtc)
                              ? Rt
                              : amrex::max<amrex::Real>(
@@ -234,8 +260,10 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                           (gradT_arrs[nbx](i, j, k, 2) * gravity[2])) *
                         beta_arrs[nbx](i, j, k);
                     const amrex::Real z = problo[2] + ((k + 0.5_rt) * dz);
+                    // Distance from the wall at prob_lo[2]
+                    const amrex::Real zwall = (k + 0.5_rt) * dz;
                     const amrex::Real lscale_s =
-                        (lambda * kappa * z) / (lambda + (kappa * z));
+                        (lambda * kappa * zwall) / (lambda + (kappa * zwall));
                     const amrex::Real lscale_b =
                         Cb_stable *
                         std::sqrt(
@@ -245,9 +273,12 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                         utils::powi(Cmu, 3) *
                         std::pow(tke_arrs[nbx](i, j, k), 1.5_rt) /
                         (tlscale_arrs[nbx](i, j, k) + tiny);
+                    // avoid indeterminate with conditional
                     amrex::Real Rt =
-                        utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
-                        stratification;
+                        (tke_arrs[nbx](i, j, k) > 0.0_rt)
+                            ? utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
+                                  stratification
+                            : 0.0_rt;
                     Rt = (Rt > Rtc)
                              ? Rt
                              : amrex::max<amrex::Real>(
@@ -341,12 +372,15 @@ void KLAxell<Transport>::update_alphaeff(
                       (gradT_arrs[nbx](i, j, k, 1) * gravity[1]) +
                       (gradT_arrs[nbx](i, j, k, 2) * gravity[2])) *
                     beta_arrs[nbx](i, j, k);
-                amrex::Real epsilon = utils::powi(Cmu, 3) *
-                                      std::pow(tke_arrs[nbx](i, j, k), 1.5_rt) /
-                                      tlscale_arrs[nbx](i, j, k);
-                amrex::Real Rt =
-                    utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
-                    stratification;
+                // avoid indeterminate with conditional
+                const amrex::Real tke = tke_arrs[nbx](i, j, k);
+                const amrex::Real lscale = tlscale_arrs[nbx](i, j, k);
+                amrex::Real Rt = 0.0_rt;
+                if ((tke > 0.0_rt) && (lscale > 0.0_rt)) {
+                    const amrex::Real epsilon =
+                        utils::powi(Cmu, 3) * std::pow(tke, 1.5_rt) / lscale;
+                    Rt = utils::powi(tke / epsilon, 2) * stratification;
+                }
                 Rt = (Rt > Rtc) ? Rt
                                 : amrex::max<amrex::Real>(
                                       Rt, Rt - (utils::powi(Rt - Rtc, 2) /
