@@ -26,9 +26,9 @@ void set_refinement_box(
     kynema_sgf::CFDSim& sim, RefineMesh& mesh, const std::string& box)
 {
     std::stringstream ss;
-    ss << "1 // Number of levels" << std::endl;
-    ss << "1 // Number of boxes at this level" << std::endl;
-    ss << box << std::endl;
+    ss << "1 // Number of levels\n";
+    ss << "1 // Number of boxes at this level\n";
+    ss << box << '\n';
     std::unique_ptr<kynema_sgf::CartBoxRefinement> box_refine(
         new kynema_sgf::CartBoxRefinement(sim));
     box_refine->read_inputs(mesh, ss);
