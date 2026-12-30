@@ -1,8 +1,11 @@
 #include <array>
+#include <fstream>
+#include <limits>
 #include "gtest/gtest.h"
 #include "ks_test_utils/MeshTest.H"
 #include "src/core/field_ops.H"
 #include "src/turbulence/TurbulenceModel.H"
+#include "src/equation_systems/tke/source_terms/KransAxell.H"
 #include "ks_test_utils/test_utils.H"
 #include "src/utilities/constants.H"
 #include "src/utilities/math_ops.H"
@@ -658,6 +661,349 @@ TEST_F(TurbRANSTest, test_1eqKrans_requested_state)
     // The two states must give different coefficients for this to be a test
     EXPECT_GT(std::abs(from_new[1] - reference[1]), 0.1_rt * reference[1]);
     EXPECT_GT(std::abs(from_new[3] - reference[3]), 0.1_rt * reference[3]);
+}
+
+namespace {
+// Relative tolerance for values that the code and the test compute along
+// different paths
+constexpr amrex::Real klaxell_rtol =
+    std::numeric_limits<amrex::Real>::epsilon() * 1.0e4_rt;
+
+// Neutral KLAxell inputs of test_1eqKrans_setup_calc, plus the 1-D RANS
+// profile that the KransAxell source needs (k = 0.1 at every height)
+void add_klaxell_inputs(
+    const amrex::Real Tref, const amrex::Real gravz, const amrex::Real rho0)
+{
+    const std::string rans_file = "rans_1d_klaxell_test.info";
+    if (amrex::ParallelDescriptor::IOProcessor()) {
+        std::ofstream os(rans_file);
+        os << "0 8 0 0 0.1\n";
+        os << "500 8 0 0 0.1\n";
+        os << "4000 8 0 0 0.1\n";
+    }
+    amrex::ParallelDescriptor::Barrier();
+    amrex::ParmParse("turbulence").add("model", (std::string) "KLAxell");
+    {
+        amrex::ParmParse pp("incflo");
+        pp.addarr("physics", amrex::Vector<std::string>{"ABL"});
+        pp.add("density", rho0);
+        pp.addarr(
+            "velocity", amrex::Vector<amrex::Real>{8.0_rt, 0.0_rt, 0.0_rt});
+        pp.addarr(
+            "gravity", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, -gravz});
+    }
+    {
+        amrex::ParmParse pp("ABL");
+        const amrex::Vector<amrex::Real> heights{0.0_rt, 100.0_rt, 4000.0_rt};
+        pp.add("surface_temp_rate", 0.0_rt);
+        pp.add("surface_temp_flux", 0.0_rt);
+        pp.add("initial_wind_profile", true);
+        pp.addarr("temperature_heights", heights);
+        pp.addarr("wind_heights", heights);
+        pp.addarr(
+            "temperature_values", amrex::Vector<amrex::Real>{Tref, Tref, Tref});
+        pp.addarr(
+            "u_values", amrex::Vector<amrex::Real>{8.0_rt, 8.0_rt, 8.0_rt});
+        pp.addarr(
+            "v_values", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, 0.0_rt});
+        pp.addarr(
+            "tke_values", amrex::Vector<amrex::Real>{0.1_rt, 0.1_rt, 0.1_rt});
+        pp.add("rans_1dprofile_file", rans_file);
+    }
+    amrex::ParmParse("transport").add("reference_temperature", Tref);
+}
+
+// Set up KLAxell after the inputs are in ParmParse and the mesh exists
+void setup_klaxell(
+    kynema_sgf::CFDSim& sim,
+    const amrex::Real rho0,
+    const amrex::Real tke_val,
+    const amrex::Real tgrad)
+{
+    sim.pde_manager().register_icns();
+    sim.init_physics();
+    // The KransAxell source reads the reference temperature from it
+    sim.create_transport_model();
+    sim.create_turbulence_model();
+    sim.turbulence_model().post_init_actions();
+    auto& repo = sim.repo();
+    init_strain_field(repo.get_field("velocity"), 0.01_rt);
+    repo.get_field("density").setVal(rho0);
+    init_temperature_field(repo.get_field("temperature"), tgrad);
+    repo.get_field("turb_lscale").setVal(10.0_rt);
+    repo.get_field("tke").setVal(tke_val);
+}
+
+amrex::Real neutral_lscale(const amrex::Real kappa, const amrex::Real z)
+{
+    const amrex::Real lambda = 30.0_rt;
+    return (lambda * kappa * z) / (lambda + (kappa * z));
+}
+} // namespace
+
+// KransAxell builds the dissipation from KLAxell_coeffs.Cmu, and KLAxell
+// builds its length scale from ABL.kappa. Before, KransAxell used ABL.Cmu
+// (default 0.556) and KLAxell a fixed kappa = 0.41.
+TEST_F(TurbRANSTest, test_1eqKrans_shared_cmu_kappa)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    const amrex::Real Cmu = 0.5_rt;
+    const amrex::Real kappa = 0.4_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    amrex::ParmParse("KLAxell_coeffs").add("Cmu", Cmu);
+    amrex::ParmParse("ABL").add("kappa", kappa);
+    populate_parameters();
+    initialize_mesh();
+    const amrex::Real tke_val = 0.1_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    sim().time().delta_t() = 0.5_rt;
+    auto& src = repo.declare_field("src_cmu", 1, 0, 1);
+    src.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans(sim());
+    krans(0, kynema_sgf::FieldState::New, src(0));
+
+    const auto& tlscale = repo.get_field("turb_lscale");
+    const auto& dissip = repo.get_field("dissipation");
+    const amrex::Real dz = sim().mesh().Geom(0).CellSize(2);
+    for (int k = 1; k < 64; k += 9) {
+        const amrex::Real l = neutral_lscale(kappa, (k + 0.5_rt) * dz);
+        EXPECT_NEAR(
+            utils::field_probe(tlscale, 0, 5, 5, k), l, klaxell_rtol * l);
+        const amrex::Real eps = Cmu * Cmu * Cmu * std::pow(tke_val, 1.5_rt) /
+                                (l + kynema_sgf::constants::EPS);
+        EXPECT_NEAR(
+            utils::field_probe(dissip, 0, 5, 5, k), eps, klaxell_rtol * eps);
+    }
+}
+
+// The flat-ground length scale and the wall value of k are measured from
+// prob_lo[2], not from z = 0
+TEST_F(TurbRANSTest, test_1eqKrans_wall_distance_problo)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    const amrex::Real zlo = 100.0_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    populate_parameters();
+    {
+        amrex::ParmParse pp("geometry");
+        pp.addarr("prob_lo", amrex::Vector<amrex::Real>{0.0_rt, 0.0_rt, zlo});
+        pp.addarr(
+            "prob_hi",
+            amrex::Vector<amrex::Real>{1024.0_rt, 1024.0_rt, zlo + 1024.0_rt});
+    }
+    initialize_mesh();
+    ASSERT_EQ(mesh().Geom(0).ProbLo(2), zlo);
+    const amrex::Real tke_val = 0.1_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real dt = 0.5_rt;
+    sim().time().delta_t() = dt;
+    auto& src = repo.declare_field("src_problo", 1, 0, 1);
+    src.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans(sim());
+    krans(0, kynema_sgf::FieldState::New, src(0));
+
+    const amrex::Real kappa = 0.41_rt;
+    const amrex::Real dz = mesh().Geom(0).CellSize(2);
+    const auto& tlscale = repo.get_field("turb_lscale");
+    for (int k = 0; k < 4; ++k) {
+        const amrex::Real l = neutral_lscale(kappa, (k + 0.5_rt) * dz);
+        EXPECT_NEAR(
+            utils::field_probe(tlscale, 0, 5, 5, k), l, klaxell_rtol * l);
+    }
+
+    // First cell: production - dissipation + (k_wall - k) / (5 dt), with
+    // k_wall = u*^2 / Cmu^2 and u* from the cell above at 3 dz / 2
+    const amrex::Real Cmu = 0.556_rt;
+    const amrex::Real z0 = 0.1_rt;
+    const auto& vel = repo.get_field("velocity");
+    const amrex::Real ux = utils::field_probe(vel, 0, 5, 5, 1, 0);
+    const amrex::Real uy = utils::field_probe(vel, 0, 5, 5, 1, 1);
+    const amrex::Real ustar =
+        std::sqrt((ux * ux) + (uy * uy)) * kappa / std::log(1.5_rt * dz / z0);
+    const amrex::Real k_wall = ustar * ustar / (Cmu * Cmu);
+    const amrex::Real expected =
+        utils::field_probe(repo.get_field("shear_prod"), 0, 5, 5, 0) +
+        utils::field_probe(repo.get_field("buoy_prod"), 0, 5, 5, 0) -
+        utils::field_probe(repo.get_field("dissipation"), 0, 5, 5, 0) +
+        ((k_wall - tke_val) / (5.0_rt * dt));
+    EXPECT_NEAR(
+        utils::field_probe(src, 0, 5, 5, 0), expected,
+        klaxell_rtol * std::abs(expected));
+}
+
+// k = 0 in a stratified, non-neutral run: Rt was 0/0 and mu_t NaN. Checks
+// mu_t, the production terms and the thermal diffusivity.
+TEST_F(TurbRANSTest, test_1eqKrans_zero_tke_stratified)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    // Non-neutral, so the neutral switch does not set Rt = 0
+    amrex::ParmParse("ABL").add("surface_temp_flux", -0.05_rt);
+    populate_parameters();
+    initialize_mesh();
+    // Stable gradient, so N^2 > 0 and the Rt = (k / eps)^2 N^2 branch runs
+    setup_klaxell(sim(), rho0, 0.0_rt, 0.01_rt);
+    auto& tmodel = sim().turbulence_model();
+    tmodel.update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    auto& repo = sim().repo();
+    EXPECT_FALSE(repo.get_field("mu_turb")(0).contains_nan());
+    EXPECT_FALSE(repo.get_field("buoy_prod")(0).contains_nan());
+    EXPECT_FALSE(repo.get_field("shear_prod")(0).contains_nan());
+    EXPECT_FALSE(repo.get_field("turb_lscale")(0).contains_nan());
+    EXPECT_EQ(utils::field_max(repo.get_field("mu_turb")), 0.0_rt);
+    // The thermal diffusivity with the length scale the viscosity update
+    // left, which is zero in these stable cells with k = 0 ...
+    EXPECT_EQ(utils::field_max(repo.get_field("turb_lscale")), 0.0_rt);
+    auto& alphaeff = repo.get_field("temperature_mueff");
+    alphaeff.setVal(0.0_rt);
+    tmodel.update_alphaeff(alphaeff, kynema_sgf::FieldState::New);
+    EXPECT_FALSE(alphaeff(0).contains_nan());
+    // ... and with l > 0, as left by an earlier step
+    repo.get_field("turb_lscale").setVal(10.0_rt);
+    alphaeff.setVal(0.0_rt);
+    tmodel.update_alphaeff(alphaeff, kynema_sgf::FieldState::New);
+    EXPECT_FALSE(alphaeff(0).contains_nan());
+}
+
+// ABL.horizontal_sponge_tke on flat ground: k is set to the profile value in
+// one step inside the east sponge and unchanged outside. Before, the sponge
+// ran only with terrain.
+TEST_F(TurbRANSTest, test_1eqKrans_flat_horizontal_sponge)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    populate_parameters();
+    initialize_mesh();
+    const amrex::Real tke_val = 0.3_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real dt = 0.5_rt;
+    sim().time().delta_t() = dt;
+
+    auto& src_off = repo.declare_field("src_sponge_off", 1, 0, 1);
+    auto& src_on = repo.declare_field("src_sponge_on", 1, 0, 1);
+    src_off.setVal(0.0_rt);
+    src_on.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans_off(sim());
+    krans_off(0, kynema_sgf::FieldState::New, src_off(0));
+    amrex::ParmParse("ABL").add("horizontal_sponge_tke", true);
+    {
+        amrex::ParmParse pp("DragForcing");
+        pp.add("sponge_east", true);
+        pp.add("sponge_distance_east", 200.0_rt);
+    }
+    const kynema_sgf::pde::tke::KransAxell krans_on(sim());
+    krans_on(0, kynema_sgf::FieldState::New, src_on(0));
+    amrex::MultiFab::Subtract(src_on(0), src_off(0), 0, 0, 1, 0);
+
+    // Profile k = 0.1 at every height; the sponge starts at x = 824 m. At
+    // and below meso_sponge_start (600 m, k <= 36) only the horizontal
+    // sponge acts; above it only the vertical sponge, so the difference is 0.
+    const amrex::Real expected = -(tke_val - 0.1_rt) / dt;
+    for (int k = 40; k < 64; k += 11) {
+        for (int i = 0; i < 10; ++i) {
+            EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt);
+        }
+    }
+    for (int k = 2; k < 37; k += 11) {
+        for (int i = 8; i < 10; ++i) {
+            EXPECT_NEAR(
+                utils::field_probe(src_on, 0, i, 5, k), expected,
+                klaxell_rtol * std::abs(expected));
+        }
+        for (int i = 0; i < 8; ++i) {
+            EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt);
+        }
+    }
+}
+
+// ABL.horizontal_sponge_tke over terrain: the horizontal sponge hands over to
+// the vertical one at meso_sponge_start above the ground, not above z = 0.
+// With the ground at 200 m, a cell in the east sponge between 600 m and 800 m
+// gets the horizontal sponge, and a cell above 800 m gets only the vertical
+// one, so no cell is damped twice or left out.
+TEST_F(TurbRANSTest, test_1eqKrans_terrain_horizontal_sponge)
+{
+    const amrex::Real rho0 = 1.2_rt;
+    add_klaxell_inputs(265.0_rt, 10.0_rt, rho0);
+    populate_parameters();
+    initialize_mesh();
+    const amrex::Real tke_val = 0.3_rt;
+    setup_klaxell(sim(), rho0, tke_val, 0.0_rt);
+    auto& repo = sim().repo();
+    // Raised ground with no blanked or drag cells
+    const amrex::Real ground = 200.0_rt;
+    repo.declare_int_field("terrain_blank", 1, 1, 1).setVal(0);
+    repo.declare_int_field("terrain_drag", 1, 1, 1).setVal(0);
+    repo.declare_field("terrain_height", 1, 1, 1).setVal(ground);
+    repo.declare_field("terrainz0", 1, 1, 1).setVal(0.1_rt);
+    sim().turbulence_model().update_turbulent_viscosity(
+        kynema_sgf::FieldState::New, DiffusionType::Crank_Nicolson);
+    const amrex::Real dt = 0.5_rt;
+    sim().time().delta_t() = dt;
+
+    auto& src_off = repo.declare_field("src_sponge_off", 1, 0, 1);
+    auto& src_on = repo.declare_field("src_sponge_on", 1, 0, 1);
+    src_off.setVal(0.0_rt);
+    src_on.setVal(0.0_rt);
+    const kynema_sgf::pde::tke::KransAxell krans_off(sim());
+    krans_off(0, kynema_sgf::FieldState::New, src_off(0));
+    amrex::ParmParse("ABL").add("horizontal_sponge_tke", true);
+    {
+        amrex::ParmParse pp("DragForcing");
+        pp.add("sponge_east", true);
+        pp.add("sponge_distance_east", 200.0_rt);
+    }
+    const kynema_sgf::pde::tke::KransAxell krans_on(sim());
+    krans_on(0, kynema_sgf::FieldState::New, src_on(0));
+
+    const auto& geom = sim().mesh().Geom(0);
+    const amrex::Real dz = geom.CellSize(2);
+    const amrex::Real zlo = geom.ProbLo(2);
+    const amrex::Real sponge_start = 600.0_rt;
+    const amrex::Real expected = -(tke_val - 0.1_rt) / dt;
+    amrex::MultiFab::Subtract(src_on(0), src_off(0), 0, 0, 1, 0);
+
+    // The difference is the horizontal sponge alone
+    int n_between = 0;
+    int n_above = 0;
+    for (int k = 1; k < 64; ++k) {
+        const amrex::Real z = zlo + ((k + 0.5_rt) * dz);
+        const bool below_handoff = (z - ground) <= sponge_start;
+        if (below_handoff && (z > sponge_start)) {
+            ++n_between;
+        }
+        if (!below_handoff) {
+            ++n_above;
+        }
+        for (int i = 8; i < 10; ++i) {
+            if (below_handoff) {
+                EXPECT_NEAR(
+                    utils::field_probe(src_on, 0, i, 5, k), expected,
+                    klaxell_rtol * std::abs(expected))
+                    << "z = " << z;
+            } else {
+                EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt)
+                    << "z = " << z;
+            }
+        }
+        for (int i = 0; i < 8; ++i) {
+            EXPECT_EQ(utils::field_probe(src_on, 0, i, 5, k), 0.0_rt)
+                << "z = " << z;
+        }
+    }
+    // Both sides of the handoff are covered
+    EXPECT_GT(n_between, 0);
+    EXPECT_GT(n_above, 0);
 }
 
 } // namespace kynema_sgf_tests
