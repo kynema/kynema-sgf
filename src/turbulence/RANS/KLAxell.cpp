@@ -69,7 +69,7 @@ void KLAxell<Transport>::parse_model_coeffs()
     pp.query("Cmu", this->m_Cmu);
     pp.query("Cb_stable", this->m_Cb_stable);
     pp.query("Cb_unstable", this->m_Cb_unstable);
-    // The stability functions fix: 
+    // The stability functions fix:
     // C_mu' = C_mu / (1 + 0.277 Rt)
     // Pr_t = (1 + 0.193 Rt) / (1 + 0.0302 Rt)
     for (const std::string key : {"Cmu_prime", "prandtl"}) {
