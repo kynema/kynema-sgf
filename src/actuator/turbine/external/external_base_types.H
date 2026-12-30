@@ -108,6 +108,10 @@ struct ExternalTurbine
 
     bool is_solution0{true};
 
+    // Write the velocity at the actuator points every CFD step, for a later
+    // replay (Actuator.<label>.write_velocity_data)
+    bool write_velocity_data{false};
+
     // Start time for this turbine
     amrex::Real start_time{0.0_rt};
 

@@ -71,6 +71,9 @@ struct ReadInputsOp<TurbineKynemaFMB, SrcTrait>
             amrex::Print() << "Restarting turbine: " << tf.tlabel << std::endl;
         }
 
+        // Velocity file at the actuator points: off unless requested
+        pp.query("write_velocity_data", tf.write_velocity_data);
+
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
             amrex::FileSystem::Exists(tf.input_file),
             "turbine_kynema_fmb_ops: Cannot find Kynema-FMB input file: " +
