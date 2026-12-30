@@ -49,6 +49,10 @@ ABLStats::~ABLStats() = default;
 void ABLStats::post_init_actions()
 {
     initialize();
+    // Get ghost cells ready for plane averages
+    const amrex::Real time = m_sim.time().current_time();
+    m_sim.pde_manager().icns().fields().field.fillpatch(time);
+    m_temperature.fillpatch(time);
     calc_averages();
     // Get the actual max level (replace -1 and cap high values)
     int finestLevel = m_sim.repo().mesh().finestLevel();

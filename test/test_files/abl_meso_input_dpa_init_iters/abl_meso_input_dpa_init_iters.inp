@@ -1,0 +1,14 @@
+FILE = ../abl_meso_input_dpa/abl_meso_input_dpa.inp
+
+# Same case as abl_meso_input_dpa, with the initial pressure iterations on.
+# The initial iterations apply the mesoscale forcing source terms before the
+# first update of the forcing profiles (ABL::pre_advance_work). With
+# amrex.init_snan, any forcing profile that was not given a value by then is
+# a signaling NaN: the run stops there where floating-point traps are on or
+# the linear solver rejects a non-finite right-hand side, and otherwise the
+# test fails on the empty projections in the log (test/CMakeLists.txt).
+incflo.initial_iterations = 3
+amrex.init_snan = 1
+
+ABL.initial_condition_input_file = "../abl_meso_input_dpa/meso_init.nc"
+ABL.mesoscale_forcing = "../abl_meso_input_dpa/meso_forcing.nc"
