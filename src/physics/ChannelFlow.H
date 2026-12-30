@@ -118,6 +118,18 @@ private:
     // perturbation factor (fraction of utau)
     amrex::Real m_perturb_fac{0.1_rt};
 
+    // perturbation period (x-direction), 0 gives streamwise-invariant rolls
+    amrex::Real m_perturb_x_period{0.0_rt};
+
+    // scale perturbation so that its velocity amplitude is perturb_fac*utau
+    bool m_normalize_perturbation{false};
+
+    // half channel height (boundary layer thickness used for utau)
+    amrex::Real m_delta{1.0_rt};
+
+    // wall-normal coordinate of the channel center (walls at center +/- delta)
+    amrex::Real m_center{1.0_rt};
+
     // Von-Karman constant
     amrex::Real m_kappa{0.41_rt};
 
