@@ -81,8 +81,6 @@ KransAxell::KransAxell(const CFDSim& sim)
         icns::query_stair_step_param(
             "bc_forcing_time_factor", m_forcing_time_factor);
     }
-    // The wall relaxation (k_wall - k) / (factor dt) is explicit: below 1 it
-    // overshoots in one step or grows over the two passes of MOL
     if (!(m_forcing_time_factor >= 1.0_rt)) {
         amrex::Abort(
             "KransAxell: DragForcing.stair_step.bc_forcing_time_factor must "
@@ -105,8 +103,6 @@ KransAxell::KransAxell(const CFDSim& sim)
         pp_drag.get("sponge_distance_north", m_sponge_distance_north);
     }
     if (m_horizontal_sponge) {
-        // A west/south distance > 0 (or east/north < 0) puts the whole domain
-        // inside the sponge
         if (!(m_sponge_west || m_sponge_east || m_sponge_south ||
               m_sponge_north)) {
             amrex::Abort(

@@ -69,9 +69,9 @@ void KLAxell<Transport>::parse_model_coeffs()
     pp.query("Cmu", this->m_Cmu);
     pp.query("Cb_stable", this->m_Cb_stable);
     pp.query("Cb_unstable", this->m_Cb_unstable);
-    // The stability functions fix C_mu' = C_mu / (1 + 0.277 Rt) and
-    // Pr_t = (1 + 0.193 Rt) / (1 + 0.0302 Rt); these keys were read and
-    // never used
+    // The stability functions fix: 
+    // C_mu' = C_mu / (1 + 0.277 Rt)
+    // Pr_t = (1 + 0.193 Rt) / (1 + 0.0302 Rt)
     for (const std::string key : {"Cmu_prime", "prandtl"}) {
         if (pp.contains(key)) {
             amrex::Abort(
@@ -190,8 +190,7 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                         utils::powi(Cmu, 3) *
                         std::pow(tke_arrs[nbx](i, j, k), 1.5_rt) /
                         (tlscale_arrs[nbx](i, j, k) + tiny);
-                    // k = 0 gives epsilon = 0 and 0/0; every term that uses Rt
-                    // is multiplied by sqrt(k) = 0 there, so take Rt = 0
+                    // avoid indeterminate with conditional
                     amrex::Real Rt =
                         (tke_arrs[nbx](i, j, k) > 0.0_rt)
                             ? utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
@@ -274,8 +273,7 @@ void KLAxell<Transport>::update_turbulent_viscosity(
                         utils::powi(Cmu, 3) *
                         std::pow(tke_arrs[nbx](i, j, k), 1.5_rt) /
                         (tlscale_arrs[nbx](i, j, k) + tiny);
-                    // k = 0 gives epsilon = 0 and 0/0; every term that uses Rt
-                    // is multiplied by sqrt(k) = 0 there, so take Rt = 0
+                    // avoid indeterminate with conditional
                     amrex::Real Rt =
                         (tke_arrs[nbx](i, j, k) > 0.0_rt)
                             ? utils::powi(tke_arrs[nbx](i, j, k) / epsilon, 2) *
@@ -374,10 +372,7 @@ void KLAxell<Transport>::update_alphaeff(
                       (gradT_arrs[nbx](i, j, k, 1) * gravity[1]) +
                       (gradT_arrs[nbx](i, j, k, 2) * gravity[2])) *
                     beta_arrs[nbx](i, j, k);
-                // k = 0 (with l = 0 in a stable cell, as the viscosity
-                // update leaves it) gives 0/0; mu_t = 0 there, so take
-                // Rt = 0. With k > 0 and l = 0, epsilon is infinite and
-                // Rt = 0 as well. Neither division is evaluated.
+                // avoid indeterminate with conditional
                 const amrex::Real tke = tke_arrs[nbx](i, j, k);
                 const amrex::Real lscale = tlscale_arrs[nbx](i, j, k);
                 amrex::Real Rt = 0.0_rt;
