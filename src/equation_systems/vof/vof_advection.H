@@ -86,11 +86,9 @@ struct AdvectionOp<VOF, fvm::Godunov>
         auto& flux_z = *m_flux_z;
         auto& fluxC = *m_fluxC;
 
-        // Define the sweep time
-        isweep += 1;
-        if (isweep > 3) {
-            isweep = 1;
-        }
+        // The sweep order rotates with the time step, starting from 1 on the
+        // first step, so a repeated step uses the same order again
+        const int isweep = ((m_time.time_index() + 2) % 3) + 1;
 
         amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> fluxes(
             nlevels);
@@ -149,7 +147,6 @@ struct AdvectionOp<VOF, fvm::Godunov>
     std::unique_ptr<ScratchField> m_flux_z;
     std::unique_ptr<ScratchField> m_fluxC;
 
-    int isweep = 0;
     bool m_rm_debris{true};
     bool m_replace_mask{true};
     // Lagrangian transport is deprecated, only Eulerian is supported
