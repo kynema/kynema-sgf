@@ -2,6 +2,7 @@
 
 #include "src/actuator/actuator_utils.H"
 #include "src/actuator/actuator_types.H"
+#include "AMReX_String.H"
 
 namespace kynema_sgf::actuator::utils {
 
@@ -90,3 +91,38 @@ void determine_root_proc(ActInfo& info, amrex::Vector<int>& act_proc_count)
 }
 
 } // namespace kynema_sgf::actuator::utils
+
+namespace kynema_sgf::actuator {
+
+LoadAccuracy load_accuracy_from_string(const std::string& name)
+{
+    const auto lname = amrex::toLower(name);
+    if (lname == "first") {
+        return LoadAccuracy::first;
+    }
+    if (lname == "mixed") {
+        return LoadAccuracy::mixed;
+    }
+    if (lname == "second") {
+        return LoadAccuracy::second;
+    }
+    amrex::Abort(
+        "Actuator: load_accuracy = " + name +
+        " is not one of first, mixed, second");
+    return LoadAccuracy::second;
+}
+
+std::string to_string(const LoadAccuracy accuracy)
+{
+    switch (accuracy) {
+    case LoadAccuracy::first:
+        return "first";
+    case LoadAccuracy::mixed:
+        return "mixed";
+    case LoadAccuracy::second:
+        return "second";
+    }
+    return "second";
+}
+
+} // namespace kynema_sgf::actuator

@@ -117,7 +117,7 @@ void ExtTurbIface<FastTurbine, FastSolverData>::allocate_ext_turbines()
 {
     BL_PROFILE("kynema-sgf::FastIface::allocate_turbines");
     // OpenFAST has one step count per process, advanced after its last
-    // turbine steps (FAST_CFD_Step). Here each turbine takes all its sub-steps
+    // turbine steps (FAST_CFD_Step). Here each turbine takes all its substeps
     // and its checkpoint before the next, and a replay steps one turbine at a
     // time: with several turbines per process, steps repeat or mix and
     // checkpoints are misnamed. So one OpenFAST turbine per process. All

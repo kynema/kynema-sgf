@@ -345,6 +345,46 @@ TEST_F(DroneActuatorTest, composite_lifecycle)
     remove(m_airfoil_file.c_str());
 }
 
+// Mixed load accuracy unless asked; the global input, then the label, and
+// the rotors follow the drone
+TEST_F(DroneActuatorTest, load_accuracy_is_mixed_unless_asked)
+{
+    using kynema_sgf::actuator::LoadAccuracy;
+    write_airfoil();
+    initialize_domain();
+    populate_inputs();
+    const auto accuracies = [this]() {
+        DronePhysicsTest actuator(sim());
+        actuator.pre_init_actions();
+        actuator.post_init_actions();
+        auto& drone = dynamic_cast<kynema_sgf::actuator::ActModel<
+            kynema_sgf::actuator::Drone, kynema_sgf::actuator::ActSrcDrone>&>(
+            actuator.get_act(0));
+        std::vector<LoadAccuracy> levels{drone.info().load_accuracy};
+        for (const auto& rotor : drone.meta().rotors) {
+            levels.push_back(rotor->data.info().load_accuracy);
+        }
+        return levels;
+    };
+    for (const auto level : accuracies()) {
+        EXPECT_EQ(level, LoadAccuracy::mixed);
+    }
+    {
+        amrex::ParmParse pp("Actuator");
+        pp.add("load_accuracy", std::string("second"));
+    }
+    for (const auto level : accuracies()) {
+        EXPECT_EQ(level, LoadAccuracy::second);
+    }
+    {
+        amrex::ParmParse pp("Actuator.D1");
+        pp.add("load_accuracy", std::string("first"));
+    }
+    for (const auto level : accuracies()) {
+        EXPECT_EQ(level, LoadAccuracy::first);
+    }
+}
+
 TEST_F(DroneActuatorTest, actuator_attached_plane)
 {
     write_airfoil();
@@ -386,9 +426,9 @@ TEST_F(DroneActuatorTest, actuator_attached_plane)
     ASSERT_EQ(locations.locations().size(), 12U);
 
     const auto local_first = kynema_sgf::vs::Vector{0.01_rt, 0.02_rt, 0.03_rt} -
-                             0.02_rt * kynema_sgf::vs::Vector::ihat() -
-                             0.03_rt * kynema_sgf::vs::Vector::khat() +
-                             0.01_rt * kynema_sgf::vs::Vector::jhat();
+                             (0.02_rt * kynema_sgf::vs::Vector::ihat()) -
+                             (0.03_rt * kynema_sgf::vs::Vector::khat()) +
+                             (0.01_rt * kynema_sgf::vs::Vector::jhat());
     const auto expected_first = frame->apply_point(local_first);
     EXPECT_NEAR(locations.locations()[0][0], expected_first.x(), test_tol);
     EXPECT_NEAR(locations.locations()[0][1], expected_first.y(), test_tol);

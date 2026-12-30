@@ -1,5 +1,6 @@
 #ifndef ACTSRCDISKOP_H
 #define ACTSRCDISKOP_H
+#include "src/actuator/load_prediction.H"
 #include "src/actuator/actuator_ops.H"
 #include "src/actuator/actuator_utils.H"
 #include "src/core/FieldRepo.H"
@@ -34,6 +35,9 @@ protected:
     DeviceVecList m_pos;
     DeviceVecList m_force;
 
+    LoadHistory m_loads;
+    VecList m_fluid_force;
+
     void copy_to_device();
 
 public:
@@ -45,6 +49,8 @@ public:
     void initialize();
 
     void setup_op() { copy_to_device(); }
+
+    amrex::Vector<LoadHistory*> load_histories() { return {&m_loads}; }
 
     void
     operator()(int lev, const amrex::MFIter& mfi, const amrex::Geometry& geom);
@@ -86,9 +92,10 @@ void ActSrcOp<
     amrex::Gpu::copy(
         amrex::Gpu::hostToDevice, grid.pos.begin(), grid.pos.end(),
         m_pos.begin());
+    const auto& force =
+        *fluid_force(m_data, m_loads, grid.force, m_fluid_force);
     amrex::Gpu::copy(
-        amrex::Gpu::hostToDevice, grid.force.begin(), grid.force.end(),
-        m_force.begin());
+        amrex::Gpu::hostToDevice, force.begin(), force.end(), m_force.begin());
 }
 
 } // namespace kynema_sgf::actuator::ops

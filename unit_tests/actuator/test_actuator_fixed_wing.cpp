@@ -204,6 +204,13 @@ struct ComputeLoadsOp<::kynema_sgf_tests::FixedWing, ActSrcLine>
         ComputeLoadsOp<::kynema_sgf::actuator::FixedWing, ActSrcLine> actual_op;
         EXPECT_NO_FATAL_FAILURE(actual_op(data));
     }
+
+    static void evaluate(::kynema_sgf_tests::FixedWing::DataType& data)
+    {
+        EXPECT_NO_FATAL_FAILURE(
+            (ComputeLoadsOp<::kynema_sgf::actuator::FixedWing, ActSrcLine>::
+                 evaluate(data)));
+    }
 };
 
 template <>

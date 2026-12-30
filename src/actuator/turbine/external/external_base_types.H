@@ -120,7 +120,7 @@ struct ExternalTurbine
     // Timestep for external turbine solver
     amrex::Real dt_ext;
 
-    // Number of sub-steps of external solver per CFD timestep
+    // Number of substeps of external solver per CFD timestep
     int num_substeps;
 
     // Time step index for external

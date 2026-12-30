@@ -95,9 +95,19 @@ struct ActuatorSectorData
     // Blade azimuth swept over the current timestep [rad]
     amrex::Real delta_azimuth{0.0_rt};
 
-    // Prescribed kinematics at the load-evaluation midpoint
+    // Body orientation at the midpoint of the timestep
     vs::Tensor midpoint_orientation{vs::Tensor::identity()};
+
+    // Prescribed kinematics at the load evaluation: t^{n+1/2} (mixed load
+    // accuracy) or t^n (first, second)
+    amrex::Real load_azimuth{0.0_rt};
+    vs::Tensor load_orientation{vs::Tensor::identity()};
+    amrex::Real load_omega{0.0_rt};
     VecList blade_velocity;
+
+    // Blade-section loads (tangential, normal, 0) per unit span, in the blade
+    // frame of the load evaluation [m^3/s^2]
+    VecList section_load;
 
     // Rotor azimuth and body orientation at the velocity sample time
     amrex::Real sample_azimuth{0.0_rt};
