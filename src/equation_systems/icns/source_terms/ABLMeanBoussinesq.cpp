@@ -16,7 +16,7 @@ namespace kynema_sgf::pde::icns {
 
 /* Boussinesq buoyancy source term for ABL simulations */
 ABLMeanBoussinesq::ABLMeanBoussinesq(const CFDSim& sim)
-    : m_mesh(sim.mesh()), m_repo(sim.repo()), m_transport(sim.transport_model())
+    : m_mesh(sim.mesh()), m_transport(sim.transport_model())
 
 {
     const auto& abl = sim.physics_manager().get<kynema_sgf::ABL>();
@@ -93,15 +93,13 @@ ABLMeanBoussinesq::~ABLMeanBoussinesq() = default;
 void ABLMeanBoussinesq::operator()(
     const int lev, const FieldState /*fstate*/, amrex::MultiFab& src_term) const
 {
-    if (!m_beta_scratch) {
-        m_beta_scratch = m_repo.create_scratch_field(1, 0);
-    }
-    if (!m_ref_theta_scratch) {
-        m_ref_theta_scratch = m_repo.create_scratch_field(1, 0);
-    }
-
-    m_transport.beta_fill(lev, (*m_beta_scratch)(lev));
-    m_transport.ref_theta_fill(lev, (*m_ref_theta_scratch)(lev));
+    // Built on the grids of this call: a field kept from an earlier call
+    // would keep the old grids after a regrid
+    amrex::MultiFab beta(src_term.boxArray(), src_term.DistributionMap(), 1, 0);
+    amrex::MultiFab ref_theta(
+        src_term.boxArray(), src_term.DistributionMap(), 1, 0);
+    m_transport.beta_fill(lev, beta);
+    m_transport.ref_theta_fill(lev, ref_theta);
     amrex::Gpu::streamSynchronize();
 
     const auto& problo = m_mesh.Geom(lev).ProbLoArray();
@@ -116,8 +114,8 @@ void ABLMeanBoussinesq::operator()(
     const amrex::Real* theights_end = m_theta_ht.end();
 
     auto const& src_arrs = src_term.arrays();
-    auto const& beta_arrs = (*m_beta_scratch)(lev).const_arrays();
-    auto const& ref_arrs = (*m_ref_theta_scratch)(lev).const_arrays();
+    auto const& beta_arrs = beta.const_arrays();
+    auto const& ref_arrs = ref_theta.const_arrays();
 
     amrex::ParallelFor(
         src_term, amrex::IntVect(0), AMREX_SPACEDIM,
